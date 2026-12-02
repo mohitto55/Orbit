@@ -1,4 +1,4 @@
-import { promises as fs } from 'fs'
+import { promises as fs, readFileSync } from 'fs'
 import path from 'path'
 import type { IPty } from 'node-pty'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -19,12 +19,14 @@ async function setup() {
   vi.stubEnv('CODEX_HOME', path.join(dir, 'codex'))
   vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(dir, 'claude'))
   const file = path.join(dir, 'workspace.json')
-  const ptys: (IPty & { emit: (data: string) => void; exit: () => void })[] = []
-  const spawn = vi.fn(() => {
+  const ptys: (IPty & { emit: (data: string) => void; exit: () => void; launchCommand?: string })[] = []
+  const spawn = vi.fn((...args: Parameters<typeof import('node-pty').spawn>) => {
     let onData: (data: string) => void = () => {}
     let onExit: (event: { exitCode: number }) => void = () => {}
+    const launchPath = args[2].env?.ORBIT_AGENT_LAUNCH
     const pty = {
       pid: ptys.length + 1, cols: 100, rows: 30, process: 'shell', handleFlowControl: false,
+      launchCommand: launchPath ? readFileSync(launchPath, 'utf8') : undefined,
       onData: (fn: typeof onData) => { onData = fn; return { dispose() {} } },
       onExit: (fn: typeof onExit) => { onExit = fn; return { dispose() {} } },
       emit: (data: string) => onData(data), exit: () => onExit({ exitCode: 0 }),
@@ -209,7 +211,7 @@ it('[TE-F03-AC3] 재시작하면 미확인 완료를 유지하고 중단된 작�
 it('Codex는 출력이 멈춰도 입력창 준비 제목이 오기 전에는 준비로 보지 않고, 시작 업데이트 안내를 끈다', async () => {
   const { workspace, settings, ptys } = await setup()
   const tab = workspace.create('codex', settings)
-  expect(vi.mocked(ptys[0].write).mock.calls.flat().join('')).toContain('check_for_update_on_startup=false')
+  expect(ptys[0].launchCommand ?? vi.mocked(ptys[0].write).mock.calls.flat().join('')).toContain('check_for_update_on_startup=false')
   let ready = false
   void workspace.whenReady(tab.id).then(() => { ready = true })
   ptys[0].emit('Update available! 0.169.0 -> 0.172.0\r\n> 1. Update now\r\n  2. Skip\r\n')

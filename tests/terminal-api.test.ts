@@ -1,4 +1,4 @@
-import { promises as fs } from 'fs'
+import { promises as fs, readFileSync } from 'fs'
 import os from 'os'
 import path from 'path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -19,12 +19,14 @@ function createApiWithAccounts(deps: ApiDeps) {
   } })
 }
 
-const ptys = vi.hoisted(() => [] as (IPty & { emit: (data: string) => void })[])
-vi.mock('node-pty', () => ({ spawn: vi.fn((): IPty => {
+const ptys = vi.hoisted(() => [] as (IPty & { emit: (data: string) => void; launchCommand?: string })[])
+vi.mock('node-pty', () => ({ spawn: vi.fn((...args: Parameters<typeof import('node-pty').spawn>): IPty => {
   let data: (chunk: string) => void = () => {}
   let exit: (event: { exitCode: number }) => void = () => {}
+  const launchPath = args[2].env?.ORBIT_AGENT_LAUNCH
   const pty = {
     pid: -(ptys.length + 1), cols: 100, rows: 30, process: 'shell', handleFlowControl: false,
+    launchCommand: launchPath ? readFileSync(launchPath, 'utf8') : undefined,
     onData: (fn: (chunk: string) => void) => { data = fn; return { dispose() {} } },
     onExit: (fn: typeof exit) => { exit = fn; return { dispose() {} } }, emit: (chunk: string) => data(chunk),
     write: vi.fn(), resize: vi.fn(), clear() {}, kill: vi.fn(() => queueMicrotask(() => exit({ exitCode: 0 }))), pause() {}, resume() {}
@@ -34,6 +36,8 @@ vi.mock('node-pty', () => ({ spawn: vi.fn((): IPty => {
 }) }))
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); ptys.length = 0 })
+
+const launchText = (pty: IPty & { launchCommand?: string }) => pty.launchCommand ?? vi.mocked(pty.write).mock.calls.map(([value]) => value).join('\n')
 
 describe('작업 그래프 세션 재사용', () => {
   async function setup() {
@@ -221,7 +225,7 @@ describe('작업 그래프 세션 재사용', () => {
       expect(state.tabs).toHaveLength(1)
       expect(state.tabs[0].sessionId).toBe(session)
       expect(state.tabs[0].title).toBe(`${kind === 'claude' ? 'Claude Code' : 'Codex'} · 결제 검토`)
-      expect(ptys[0].write).toHaveBeenCalledWith(expect.stringContaining(kind === 'claude' ? `claude --resume ${session}` : `codex resume ${session}`))
+      expect(launchText(ptys[0])).toContain(kind === 'claude' ? `claude --resume ${session}` : `codex resume ${session}`)
       expect(vi.mocked(ptys[0].write).mock.calls.filter(([input]) => input.includes('기존 대화에 보내는 작업'))).toHaveLength(1)
       const running = api.pipelineRuns().find((r) => r.nodes.work.status === 'running')!
       const waiting = api.pipelineRuns().find((r) => r.nodes.work.status === 'waiting')!
@@ -340,8 +344,8 @@ describe('터미널 자동 복원', () => {
     await api.saveSettings({ ...await api.getSettings(), codexCommand: 'my-codex --profile work', codexResumeCommand: 'my-codex resume {sessionId} --profile work' })
     const [codex, claude, closed] = await Promise.all([api.termCreate('codex', 120, 40), api.termCreate('claude'), api.termCreate('shell')])
     const claudePty = ptys.find((pty) => pty.pid === claude.pid)!
-    expect(claudePty.write).toHaveBeenCalledWith(expect.stringContaining(`claude --session-id ${claude.sessionId} --settings `))
-    expect(ptys.find((pty) => pty.pid === codex.pid)!.write).toHaveBeenCalledWith(expect.stringContaining('my-codex --profile work --no-daemon -c '))
+    expect(launchText(claudePty)).toContain(`claude --session-id ${claude.sessionId} --settings `)
+    expect(launchText(ptys.find((pty) => pty.pid === codex.pid)!)).toContain('my-codex --profile work --no-daemon -c ')
     const { spawn } = await import('node-pty')
     expect(spawn).toHaveBeenCalledWith(expect.any(String), expect.any(Array), expect.objectContaining({ cwd: projectDir, cols: 120, rows: 40, env: expect.objectContaining({ CODEX_INTERNAL_ORIGINATOR_OVERRIDE: `orbit-${codex.id}` }) }))
     const codexRoot = path.join(home, '.codex', 'sessions')
@@ -377,8 +381,8 @@ describe('터미널 자동 복원', () => {
     const resumedClaude = state.tabs.find((tab) => tab.id === claude.id)!
     expect(resumedCodex).toMatchObject({ sessionId: 'native-codex-id', output: '이전 터미널 화면', groupId: server.id })
     expect(resumedClaude.groupId).toBe(planning.id)
-    expect(ptys.find((pty) => pty.pid === resumedCodex.pid)!.write).toHaveBeenCalledWith(expect.stringContaining('my-codex resume native-codex-id --profile work --no-daemon -c '))
-    expect(ptys.find((pty) => pty.pid === resumedClaude.pid)!.write).toHaveBeenCalledWith(expect.stringContaining(`claude --resume ${claude.sessionId} --settings `))
+    expect(launchText(ptys.find((pty) => pty.pid === resumedCodex.pid)!)).toContain('my-codex resume native-codex-id --profile work --no-daemon -c ')
+    expect(launchText(ptys.find((pty) => pty.pid === resumedClaude.pid)!)).toContain(`claude --resume ${claude.sessionId} --settings `)
     expect((await restarted.termState()).tabs).toHaveLength(2)
     expect(ptys).toHaveLength(5)
     await restarted.closeProject()

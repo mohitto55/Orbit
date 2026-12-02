@@ -1,4 +1,4 @@
-import { promises as fs } from 'fs'
+import { promises as fs, readFileSync } from 'fs'
 import path from 'path'
 import type { IPty } from 'node-pty'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -59,11 +59,13 @@ it('[TE-F01-AC13] Codex 모델 목록에서 지원하는 effort만 읽는다', a
 async function setup() {
   const dir = await tempDir('orbit-terminal-model-'), file = path.join(dir, 'workspace.json')
   vi.stubEnv('CODEX_HOME', path.join(dir, 'codex')); vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(dir, 'claude'))
-  const ptys: (IPty & { emit: (data: string) => void })[] = []
-  const spawn = vi.fn((): IPty => {
+  const ptys: (IPty & { emit: (data: string) => void; launchCommand?: string })[] = []
+  const spawn = vi.fn((...args: Parameters<typeof import('node-pty').spawn>): IPty => {
     let onData: (data: string) => void = () => {}
     let onExit: (event: { exitCode: number }) => void = () => {}
+    const launchPath = args[2].env?.ORBIT_AGENT_LAUNCH
     const pty = { pid: -(ptys.length + 1), cols: 100, rows: 30, process: 'shell', handleFlowControl: false,
+      launchCommand: launchPath ? readFileSync(launchPath, 'utf8') : undefined,
       onData: (cb: typeof onData) => { onData = cb; return { dispose() {} } }, onExit: (cb: typeof onExit) => { onExit = cb; return { dispose() {} } },
       emit: (data: string) => onData(data), write: vi.fn(), kill: vi.fn(() => queueMicrotask(() => onExit({ exitCode: 0 }))), resize() {}, clear() {}, pause() {}, resume() {} }
     ptys.push(pty); return pty
@@ -75,11 +77,13 @@ async function setup() {
   return { dir, file, ptys, create, workspace, settings, events }
 }
 
+const launchText = (pty: IPty & { launchCommand?: string }) => pty.launchCommand ?? vi.mocked(pty.write).mock.calls.map(([value]) => value).join('\n')
+
 it.each(['claude', 'codex'] as const)('%s 새 세션은 노드 모델로 시작하고 다른 탭·기본 설정과 분리해 복원한다', async (kind) => {
   const h = await setup(), settings = { ...h.settings, claudeCommand: 'claude --model original', codexCommand: 'codex -m original' }
   const first = h.workspace.create(kind, settings, undefined, undefined, { model: 'model-a' })
   const second = h.workspace.create(kind, settings, undefined, undefined, { model: 'model-b' })
-  const command = (i: number) => vi.mocked(h.ptys[i].write).mock.calls.map(([s]) => s).join('\n')
+  const command = (i: number) => launchText(h.ptys[i])
   expect(command(0)).toContain(`--model ${shellQuote('model-a')}`)
   expect(command(1)).toContain(`--model ${shellQuote('model-b')}`)
   expect(command(0)).not.toContain('original')
@@ -106,8 +110,8 @@ it.each(['claude', 'codex'] as const)('%s 기존 대화 모델은 같은 탭에�
   await h.workspace.setModel(tab.id, 'model-new', h.settings)
   expect(h.ptys[0].kill).toHaveBeenCalledTimes(1)
   expect(h.ptys[1].kill).not.toHaveBeenCalled()
-  expect(h.ptys[2].write).toHaveBeenCalledWith(expect.stringContaining(`${kind === 'claude' ? '--resume' : 'resume'} ${sessionId}`))
-  expect(h.ptys[2].write).toHaveBeenCalledWith(expect.stringContaining(`--model ${shellQuote('model-new')}`))
+  expect(launchText(h.ptys[2])).toContain(`${kind === 'claude' ? '--resume' : 'resume'} ${sessionId}`)
+  expect(launchText(h.ptys[2])).toContain(`--model ${shellQuote('model-new')}`)
   expect(h.workspace.state().tabs).toHaveLength(2)
   expect(h.workspace.get(tab.id)).toMatchObject({ id: tab.id, title: '내 작업', groupId: group.id, sessionId, model: 'model-new' })
   expect(h.workspace.state().tabs[0].output).toBe('유지할 출력')
@@ -135,7 +139,7 @@ it.each(['claude', 'codex'] as const)('[TE-F01-AC13] %s 새 세션의 모델·ef
   expect(h.ptys[1].kill).not.toHaveBeenCalled()
   expect(h.workspace.get(first.id)).toMatchObject({ id: first.id, model: 'model-a', effort: 'high' })
   expect(h.workspace.get(other.id)).toMatchObject({ model: 'other-model', effort: 'low' })
-  const command = vi.mocked(h.ptys[2].write).mock.calls.map(([value]) => value).join('\n')
+  const command = launchText(h.ptys[2])
   expect(command).toContain(kind === 'codex' ? 'model_reasoning_effort="high"' : `--effort ${shellQuote('high')}`)
   await h.workspace.setAgentOptions(first.id, { effort: 'high' }, h.settings)
   expect(h.ptys).toHaveLength(3)

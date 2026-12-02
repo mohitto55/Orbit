@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, promises as fs, renameSync, rmSync, statSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, mkdirSync, promises as fs, renameSync, rmSync, statSync, writeFileSync } from 'fs'
 import { randomUUID } from 'crypto'
 import os from 'os'
 import path from 'path'
@@ -359,10 +359,19 @@ export class TerminalWorkspace {
     const previousLaunch = tab.launch
     tab.launch = readCliLaunch(this.integrationDir(tab.id))
     if (tab.launch && previousLaunch) tab.launch = { ...tab.launch, args: previousLaunch.args, home: previousLaunch.home }
+    // macOS의 아직 시작 중인 PTY는 긴 입력을 canonical line limit에서 자른다.
+    // 같은 대화형 셸에서 실행하되 입력 줄은 짧게 유지한다.
+    let launchScript: string | undefined
+    if (command && process.platform !== 'win32') {
+      launchScript = path.join(this.integrationDir(tab.id), 'launch.sh')
+      writeFileSync(launchScript, `${command}\n`, { mode: 0o600 })
+      chmodSync(launchScript, 0o600)
+      command = `${path.basename(process.env.SHELL ?? '') === 'fish' ? 'source' : '.'} "$ORBIT_AGENT_LAUNCH"`
+    }
     this.manager.create(tab.kind, cwd, tab.cols, tab.rows, settings, tab.sessionId, tab.title, {
       id: tab.id, command: command ?? undefined, output: tab.output, sequence, init: integration.init, signals: tab.kind !== 'shell' && !!command,
       unsetEnv: tab.accountId && !tab.accountId.startsWith('default-') ? ACCOUNT_CREDENTIAL_ENV : undefined,
-      env: { ...integration.env, CODEX_INTERNAL_ORIGINATOR_OVERRIDE: `orbit-${tab.id}`, ...(tab.kind !== 'shell' && (tab.accountHome || tab.launch?.home) ? { [tab.kind === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR']: home } : {}) }
+      env: { ...integration.env, ...(launchScript ? { ORBIT_AGENT_LAUNCH: launchScript } : {}), CODEX_INTERNAL_ORIGINATOR_OVERRIDE: `orbit-${tab.id}`, ...(tab.kind !== 'shell' && (tab.accountHome || tab.launch?.home) ? { [tab.kind === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR']: home } : {}) }
     })
   }
 

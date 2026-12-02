@@ -4,6 +4,7 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createProject } from '../../src/core/workspace'
+import { shellQuote } from '../../src/core/terminalIntegration'
 import { stopOwnedChild } from '../../src/main/ownedChild'
 
 function alive(pid: number): boolean {
@@ -25,13 +26,16 @@ test('isolated Electron quit waits for its terminal tree and releases its execut
     const page = await electron.firstWindow()
     await page.evaluate((dir) => window.orbit.invoke('openProject', dir), project.projectDir)
     const tab = await page.evaluate(() => window.orbit.invoke('termCreate', 'shell')) as { id: string }
-    const node = process.execPath.replaceAll("'", "''")
-    await page.evaluate(({ id, command }) => window.orbit.invoke('termWrite', id, command), { id: tab.id, command: `& '${node}' -e "console.log('ORBIT_CHILD:'+process.pid);setInterval(()=>{},1000)"\r` })
+    const script = "console.log('ORBIT_CHILD:'+process.pid);setInterval(()=>{},1000)"
+    const command = `${process.platform === 'win32' ? '& ' : ''}${shellQuote(process.execPath)} -e ${shellQuote(script)}\r`
+    await page.evaluate(({ id, command }) => window.orbit.invoke('termWrite', id, command), { id: tab.id, command })
     await expect.poll(async () => {
       const state = await page.evaluate(() => window.orbit.invoke('termState')) as { tabs: { id: string; output: string }[] }
       ownedPid = Number(state.tabs.find((item) => item.id === tab.id)?.output.match(/ORBIT_CHILD:(\d+)/)?.[1] ?? 0)
       return ownedPid
     }, { timeout: 10000 }).toBeGreaterThan(4)
+    expect(alive(ownedPid)).toBe(true)
+    expect(alive(foreign.pid!)).toBe(true)
     const exe = await electron.evaluate(() => process.execPath)
     const closed = electron.waitForEvent('close')
     await electron.evaluate(({ app }) => { app.quit() })
