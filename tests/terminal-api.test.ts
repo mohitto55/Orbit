@@ -3,20 +3,31 @@ import os from 'os'
 import path from 'path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { IPty } from 'node-pty'
-import { createApi } from '../src/main/api'
+import { createApi, type ApiDeps } from '../src/main/api'
+import type { AccountObservation } from '../src/core/agentAccounts'
 import { encodeClaudeProjectDir } from '../src/core/drift'
 import { TerminalWorkspace } from '../src/core/terminalWorkspace'
 import { AGENT_PORT } from '../src/core/pipeline'
 import { tempDir } from './helpers'
 
+// These PTY tests exercise terminal behavior, so account checks use a fresh
+// synthetic observation and never consult an installed user's CLI profile.
+function createApiWithAccounts(deps: ApiDeps) {
+  return createApi({ ...deps, accountProbe: async (): Promise<AccountObservation> => {
+    const checkedAt = new Date().toISOString()
+    return { checkedAt, quotaCheckedAt: checkedAt, loggedIn: true, ordinaryUsageAllowed: true, windows: [{ id: 'week', label: '7일', usedPercent: 0 }] }
+  } })
+}
+
 const ptys = vi.hoisted(() => [] as (IPty & { emit: (data: string) => void })[])
 vi.mock('node-pty', () => ({ spawn: vi.fn((): IPty => {
   let data: (chunk: string) => void = () => {}
+  let exit: (event: { exitCode: number }) => void = () => {}
   const pty = {
-    pid: ptys.length + 1, cols: 100, rows: 30, process: 'shell', handleFlowControl: false,
+    pid: -(ptys.length + 1), cols: 100, rows: 30, process: 'shell', handleFlowControl: false,
     onData: (fn: (chunk: string) => void) => { data = fn; return { dispose() {} } },
-    onExit: () => ({ dispose() {} }), emit: (chunk: string) => data(chunk),
-    write: vi.fn(), resize: vi.fn(), clear() {}, kill: vi.fn(), pause() {}, resume() {}
+    onExit: (fn: typeof exit) => { exit = fn; return { dispose() {} } }, emit: (chunk: string) => data(chunk),
+    write: vi.fn(), resize: vi.fn(), clear() {}, kill: vi.fn(() => queueMicrotask(() => exit({ exitCode: 0 }))), pause() {}, resume() {}
   }
   ptys.push(pty)
   return pty
@@ -33,7 +44,7 @@ describe('작업 그래프 세션 재사용', () => {
     // 실제 TUI의 입력 준비는 터미널 테스트에서 검증한다.
     vi.spyOn(TerminalWorkspace.prototype, 'whenReady').mockResolvedValue()
     const deps = { send: vi.fn(), pickFolder: async () => null, recentFile: path.join(home, 'orbit', 'recent.json'), onProjectOpened() {} }
-    const api = createApi(deps)
+    const api = createApiWithAccounts(deps)
     const projectDir = await tempDir('pipeline-terminal-project-')
     await api.createProject(projectDir)
     return { api, home, projectDir }
@@ -73,7 +84,7 @@ describe('작업 그래프 세션 재사용', () => {
       await vi.waitFor(() => expect(api.pipelineRuns().find((r) => r.runId === run.runId)).toMatchObject({ status: 'failed', nodes: { work: { status: 'failed' }, next: { status: 'skipped' } } }))
       expect(api.listPipelineRuns().runs.find((r) => r.runId === run.runId)?.status).toBe('failed')
       expect(ptys[0].write).not.toHaveBeenCalledWith(expect.stringContaining('다음 작업'))
-    } finally { api.killAllTerminals() }
+    } finally { await api.killAllTerminals() }
   })
 
   it('실행 환경을 생략하면 열린 세션을 자동 선택하지 않고 명시한 세션만 사용한다', async () => {
@@ -92,7 +103,7 @@ describe('작업 그래프 세션 재사용', () => {
       expect(otherPty.write).not.toHaveBeenCalledWith(expect.stringContaining('기존 대화에 보내는 작업'))
       expect(ptys).toHaveLength(2)
       expect(api.markNodeDone(run.runId, 'work')?.status).toBe('done')
-    } finally { api.killAllTerminals() }
+    } finally { await api.killAllTerminals() }
   })
 
   it.each(['claude', 'codex'] as const)('[DM-F02-AC15] %s 터미널 입력·출력은 이름을 바꿔도 선택한 실제 탭에만 연속 전송한다', async (kind) => {
@@ -130,7 +141,7 @@ describe('작업 그래프 세션 재사용', () => {
       await api.termKill(target.id)
       await expect(api.runPipeline(graph.id)).rejects.toThrow('닫혔습니다')
       expect(ptys).toHaveLength(2)
-    } finally { api.killAllTerminals() }
+    } finally { await api.killAllTerminals() }
   })
 
   it.each([
@@ -184,7 +195,7 @@ describe('작업 그래프 세션 재사용', () => {
       expect(state).toMatchObject({ active: other.id, activeGroup: 'ungrouped' })
       expect(targetPty.kill).not.toHaveBeenCalled()
       expect(TerminalWorkspace.prototype.whenReady).not.toHaveBeenCalled()
-    } finally { api.killAllTerminals() }
+    } finally { await api.killAllTerminals() }
   })
 
   it.each(['claude', 'codex'] as const)('[DM-F02-AC4] %s 세션을 동시에 불러와도 탭은 하나만 열고 실행 중인 작업을 덮어쓰지 않는다', async (kind) => {
@@ -219,7 +230,7 @@ describe('작업 그래프 세션 재사용', () => {
       await vi.waitFor(() => expect(api.pipelineRuns().find((r) => r.runId === waiting.runId)?.nodes.work.status).toBe('running'))
       expect(ptys).toHaveLength(1)
       expect(vi.mocked(ptys[0].write).mock.calls.filter(([input]) => input.includes('기존 대화에 보내는 작업'))).toHaveLength(2)
-    } finally { api.killAllTerminals() }
+    } finally { await api.killAllTerminals() }
   })
 })
 
@@ -229,7 +240,7 @@ describe('터미널 자동 복원', () => {
     vi.spyOn(os, 'homedir').mockReturnValue(home)
     vi.stubEnv('CODEX_HOME', path.join(home, '.codex'))
     vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(home, '.claude'))
-    const api = createApi({ send: vi.fn(), pickFolder: async () => null, recentFile: path.join(home, 'orbit', 'recent.json'), onProjectOpened() {} })
+    const api = createApiWithAccounts({ send: vi.fn(), pickFolder: async () => null, recentFile: path.join(home, 'orbit', 'recent.json'), onProjectOpened() {} })
     const projectDir = await tempDir('agent-session-project-')
     await api.createProject(projectDir)
     const dir = kind === 'claude' ? path.join(home, '.claude', 'projects', encodeClaudeProjectDir(projectDir)) : path.join(home, '.codex', 'sessions')
@@ -255,7 +266,7 @@ describe('터미널 자동 복원', () => {
     vi.stubEnv('CODEX_HOME', path.join(home, 'codex'))
     vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(home, 'claude'))
     const deps = { send: vi.fn(), pickFolder: async () => null, recentFile: path.join(home, 'orbit', 'recent.json'), onProjectOpened() {} }
-    const api = createApi(deps)
+    const api = createApiWithAccounts(deps)
     const projectDir = await tempDir('terminal-named-project-')
     await api.createProject(projectDir)
     const codex = await api.termCreate('codex')
@@ -278,9 +289,9 @@ describe('터미널 자동 복원', () => {
     await fs.writeFile(path.join(claudeDir, `${claude.sessionId}.jsonl`), transcript)
     await api.termRename(codex.id, '결제 작업')
     await api.termRename(claude.id, '기획 검토')
-    api.killAllTerminals()
+    await api.killAllTerminals()
 
-    const restarted = createApi(deps)
+    const restarted = createApiWithAccounts(deps)
     await restarted.openProject(projectDir)
     try {
       const state = await restarted.termState()
@@ -314,7 +325,7 @@ describe('터미널 자동 복원', () => {
       expect(await fs.readFile(path.join(home, 'codex', 'session_index.jsonl'), 'utf8')).toBe(updatedIndex)
       expect(await fs.readFile(path.join(claudeDir, `${claude.sessionId}.jsonl`), 'utf8')).toBe(transcript)
       expect(await fs.readFile(path.join(claudeDir, `${nextId}.jsonl`), 'utf8')).toBe(updatedTranscript)
-    } finally { restarted.killAllTerminals() }
+    } finally { await restarted.killAllTerminals() }
   })
 
   it('[TE-F01-AC3] [TE-F01-AC4] [TE-F01-AC5] [TE-F01-AC6] [WS-F02-AC5] [WS-F02-AC6] 재시작 후 프로젝트를 선택하면 탭·이름·활성 탭·각 대화 ID를 복원한다', async () => {
@@ -323,7 +334,7 @@ describe('터미널 자동 복원', () => {
     vi.stubEnv('CODEX_HOME', path.join(home, '.codex'))
     vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(home, '.claude'))
     const deps = { send: vi.fn(), pickFolder: async () => null, recentFile: path.join(home, 'orbit', 'recent.json'), onProjectOpened() {} }
-    const api = createApi(deps)
+    const api = createApiWithAccounts(deps)
     const projectDir = await tempDir('terminal-project-')
     await api.createProject(projectDir)
     await api.saveSettings({ ...await api.getSettings(), codexCommand: 'my-codex --profile work', codexResumeCommand: 'my-codex resume {sessionId} --profile work' })
@@ -350,9 +361,9 @@ describe('터미널 자동 복원', () => {
     await api.termActivate(codex.id)
     ptys.find((pty) => pty.pid === codex.pid)!.emit('이전 터미널 화면')
     await api.termKill(closed.id)
-    api.killAllTerminals()
+    await api.killAllTerminals()
 
-    const restarted = createApi(deps)
+    const restarted = createApiWithAccounts(deps)
     expect(await restarted.currentProject()).toBeNull()
     await expect(restarted.termState()).rejects.toThrow('프로젝트가 열려 있지 않습니다')
     expect(ptys).toHaveLength(3)
@@ -370,37 +381,37 @@ describe('터미널 자동 복원', () => {
     expect(ptys.find((pty) => pty.pid === resumedClaude.pid)!.write).toHaveBeenCalledWith(expect.stringContaining(`claude --resume ${claude.sessionId} --settings `))
     expect((await restarted.termState()).tabs).toHaveLength(2)
     expect(ptys).toHaveLength(5)
-    restarted.closeProject()
-    expect(await createApi(deps).currentProject()).toBeNull()
+    await restarted.closeProject()
+    expect(await createApiWithAccounts(deps).currentProject()).toBeNull()
     await restarted.createProject(await tempDir('other-project-'))
     expect((await restarted.termState()).tabs).toEqual([])
     expect((await restarted.termState()).groups).toEqual([])
     expect((await restarted.termState()).activeGroup).toBe('all')
-    restarted.killAllTerminals()
+    await restarted.killAllTerminals()
   })
 
   it.each(['{"tabs": [', '{"tabs": [], "groups": [{"id": "broken", "title": "서버"}]}'])('저장 파일이 손상되면 오류를 알리고 원본 파일을 덮어쓰지 않는다: %s', async (corrupted) => {
     const root = await tempDir('terminal-corrupt-')
     const deps = { send: vi.fn(), pickFolder: async () => null, recentFile: path.join(root, 'recent.json'), onProjectOpened() {} }
-    const api = createApi(deps)
+    const api = createApiWithAccounts(deps)
     const projectDir = await tempDir('terminal-project-')
     await api.createProject(projectDir)
     await api.termCreate('shell')
-    api.killAllTerminals()
+    await api.killAllTerminals()
     const files = await fs.readdir(path.join(root, 'terminals'))
     const file = path.join(root, 'terminals', files[0])
     await fs.writeFile(file, corrupted)
-    const restarted = createApi(deps)
+    const restarted = createApiWithAccounts(deps)
     await restarted.openProject(projectDir)
     await expect(restarted.termState()).rejects.toThrow('터미널')
-    restarted.killAllTerminals()
+    await restarted.killAllTerminals()
     expect(await fs.readFile(file, 'utf8')).toBe(corrupted)
     expect(ptys).toHaveLength(1)
   })
 
   it('[TE-F02-AC1] [TE-F02-AC2] [TE-F02-AC3] [TE-F02-AC5] 그룹 정리는 프로세스와 출력을 유지하고 활성 탭을 선택한 그룹 안에서 고른다', async () => {
     const home = await tempDir('terminal-groups-')
-    const api = createApi({ send: vi.fn(), pickFolder: async () => null, recentFile: path.join(home, 'recent.json'), onProjectOpened() {} })
+    const api = createApiWithAccounts({ send: vi.fn(), pickFolder: async () => null, recentFile: path.join(home, 'recent.json'), onProjectOpened() {} })
     await api.createProject(await tempDir('group-project-'))
     try {
       const first = await api.termCreate('shell')
@@ -443,17 +454,17 @@ describe('터미널 자동 복원', () => {
       const added = await api.termCreate('shell')
       expect(added.groupId).toBe(server.id)
       expect((await api.termState()).active).toBe(added.id)
-    } finally { api.killAllTerminals() }
+    } finally { await api.killAllTerminals() }
   })
 
   it('[TE-F02-AC4] [TE-F02-AC6] 그룹이 없던 저장 파일과 없어진 그룹의 탭을 미분류로 복원한다', async () => {
     const home = await tempDir('terminal-legacy-groups-')
     const deps = { send: vi.fn(), pickFolder: async () => null, recentFile: path.join(home, 'recent.json'), onProjectOpened() {} }
-    const api = createApi(deps)
+    const api = createApiWithAccounts(deps)
     const project = await tempDir('group-legacy-project-')
     await api.createProject(project)
     const first = await api.termCreate('shell')
-    api.killAllTerminals()
+    await api.killAllTerminals()
     const files = await fs.readdir(path.join(home, 'terminals'))
     const file = path.join(home, 'terminals', files.find((f) => f.endsWith('.json'))!)
     const legacy = JSON.parse(await fs.readFile(file, 'utf8')) as { groups?: unknown; activeGroup?: string; tabs: { groupId?: string }[] }
@@ -461,22 +472,22 @@ describe('터미널 자동 복원', () => {
     delete legacy.activeGroup
     legacy.tabs[0].groupId = 'group-missing'
     await fs.writeFile(file, JSON.stringify(legacy))
-    const restarted = createApi(deps)
+    const restarted = createApiWithAccounts(deps)
     await restarted.openProject(project)
     try {
       const state = await restarted.termState()
       expect(state).toMatchObject({ groups: [], activeGroup: 'all', active: first.id })
       expect(state.tabs[0].groupId).toBeUndefined()
       expect(state.tabs[0].id).toBe(first.id)
-    } finally { restarted.killAllTerminals() }
+    } finally { await restarted.killAllTerminals() }
   })
 
   it('[TE-F02-AC7] [TE-F02-AC8] 탭·그룹을 앞뒤로 정렬해도 세션·소속·선택·출력을 유지하고 다시 열 때 같은 순서로 복원한다', async () => {
     const home = await tempDir('terminal-order-')
     const project = await tempDir('terminal-order-project-')
     const deps = { send: vi.fn(), pickFolder: async () => null, recentFile: path.join(home, 'recent.json'), onProjectOpened() {} }
-    const api = createApi(deps)
-    const restarted = createApi(deps)
+    const api = createApiWithAccounts(deps)
+    const restarted = createApiWithAccounts(deps)
     await api.createProject(project)
     try {
       const first = await api.termCreate('shell')
@@ -518,19 +529,19 @@ describe('터미널 자동 복원', () => {
       expect(ptys).toHaveLength(4)
       expect(ptys.every((pty) => vi.mocked(pty.kill).mock.calls.length === 0)).toBe(true)
       expect(ptys.map((pty) => vi.mocked(pty.write).mock.calls.length)).toEqual(writesBefore)
-      api.closeProject()
+      await api.closeProject()
       await restarted.openProject(project)
       const restored = await restarted.termState()
       expect(restored.tabs.map((tab) => tab.id)).toEqual(final.tabs.map((tab) => tab.id))
       expect(restored.groups).toEqual(final.groups)
       expect(restored).toMatchObject({ active: first.id, activeGroup: server.id })
       expect(restored.tabs.find((tab) => tab.id === first.id)).toMatchObject({ title: '고정된 작업 이름', output: '정렬 전 출력', groupId: server.id })
-    } finally { api.closeProject(); restarted.closeProject() }
+    } finally { await api.closeProject(); await restarted.closeProject() }
   })
 
   it('[TE-F02-AC7] [TE-F02-AC8] 정렬은 최신 목록을 사용하며 없는 대상·기본 그룹·잘못된 위치로 기존 목록을 훼손하지 않는다', async () => {
     const home = await tempDir('terminal-order-invalid-')
-    const api = createApi({ send: vi.fn(), pickFolder: async () => null, recentFile: path.join(home, 'recent.json'), onProjectOpened() {} })
+    const api = createApiWithAccounts({ send: vi.fn(), pickFolder: async () => null, recentFile: path.join(home, 'recent.json'), onProjectOpened() {} })
     await api.createProject(await tempDir('terminal-order-invalid-project-'))
     try {
       const first = await api.termCreate('shell')
@@ -548,6 +559,6 @@ describe('터미널 자동 복원', () => {
       await expect(api.termReorderGroup(group.id, 'ungrouped', 'before')).rejects.toThrow('항목')
       await expect(Reflect.apply(api.termReorderTab, null, [first.id, second.id, 'inside'])).rejects.toThrow('위치')
       expect(await api.termState()).toEqual(before)
-    } finally { api.closeProject() }
+    } finally { await api.closeProject() }
   })
 })

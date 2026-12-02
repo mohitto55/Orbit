@@ -1,5 +1,5 @@
 import { spawn, execFileSync } from 'child_process'
-import { promises as fs } from 'fs'
+import { promises as fs, readFileSync } from 'fs'
 import path from 'path'
 import { expect, it } from 'vitest'
 import { beginOutputCapture, endOutputCapture, prepareTerminalIntegration, takeAgentSignals } from '../src/core/terminalIntegration'
@@ -8,28 +8,42 @@ import { tempDir } from './helpers'
 
 interface RpcResult { result: { isError?: boolean; content: { text: string }[] } }
 function client(dir: string) {
-  const child = spawn(process.execPath, [path.join(dir, 'mcp.cjs'), dir], { stdio: ['pipe', 'pipe', 'pipe'] })
-  let sequence = 0, buffer = ''
+  const generation = JSON.parse(readFileSync(path.join(dir, 'state.json'), 'utf8')).generation as string
+  const child = spawn(process.execPath, [path.join(dir, 'mcp.cjs'), dir, generation], { stdio: ['pipe', 'pipe', 'pipe'] })
+  let sequence = 0, buffer = '', closed = false
   const pending = new Map<number, { resolve: (response: RpcResult) => void; reject: (error: Error) => void }>()
+  const fail = () => {
+    closed = true
+    for (const request of pending.values()) request.reject(new Error('MCP 종료'))
+    pending.clear()
+  }
   child.stdout.on('data', (part: Buffer) => {
+    if (closed) return
     buffer += part.toString()
     let end: number
     while ((end = buffer.indexOf('\n')) >= 0) {
-      const response = JSON.parse(buffer.slice(0, end)) as RpcResult & { id: number }
+      let response: RpcResult & { id: number }
+      try { response = JSON.parse(buffer.slice(0, end)) as RpcResult & { id: number } }
+      catch { fail(); return }
       buffer = buffer.slice(end + 1)
       pending.get(response.id)?.resolve(response); pending.delete(response.id)
     }
   })
-  child.on('exit', () => { for (const request of pending.values()) request.reject(new Error('MCP 종료')) })
+  child.on('exit', fail)
+  child.on('error', fail)
+  child.stdin.on('error', fail)
   return {
     call(name: string, args: object = {}): Promise<RpcResult> {
+      if (closed || child.exitCode !== null || child.signalCode !== null) return Promise.reject(new Error('MCP 종료'))
       const id = ++sequence
       return new Promise((resolve, reject) => {
         pending.set(id, { resolve, reject })
-        child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }) + '\n')
+        try {
+          child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }) + '\n', (error) => { if (error) fail() })
+        } catch { fail() }
       })
     },
-    close() { child.kill() }
+    close() { if (!closed) child.kill() }
   }
 }
 const content = (result: RpcResult): unknown => JSON.parse(result.result.content[0].text)
@@ -79,7 +93,9 @@ it('Codex·Claude MCP 프로세스가 연결한 상대에게만 실시간 왕복
     prepareTerminalIntegration(a, 'codex', root)
     scope.status = 'running'; writeMessageScope(scopeRoot, scope)
     beginOutputCapture(a, '재연결', undefined, undefined, undefined, { root: scopeRoot, nodeId: 'a' })
-    expect((await ca.call('list_peers')).result.isError).toBe(true)
+    // Replaced generations retire the old MCP process before it can read the new scope.
+    await expect(ca.call('list_peers')).rejects.toThrow('MCP 종료')
+    await expect(ca.call('list_peers')).rejects.toThrow('MCP 종료') // a call after exit also fails promptly
   } finally { ca.close(); cb.close(); cc.close() }
 })
 

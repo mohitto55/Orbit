@@ -15,7 +15,7 @@ import {
 type AutoUpdater = typeof import('electron-updater').autoUpdater
 
 /** PL-F04: GitHub Releases 기반 자동 업데이트. 설치판에서만 동작하고, 실패해도 앱은 계속 동작한다. */
-export function createUpdater(deps: { send: (channel: string, payload: unknown) => void; userData: string; isPackaged: boolean; version: string; beforeInstall?: () => void }) {
+export function createUpdater(deps: { send: (channel: string, payload: unknown) => void; userData: string; isPackaged: boolean; version: string; beforeInstall?: () => Promise<void> }) {
   const settingsFile = path.join(deps.userData, 'update-settings.json')
   let settings: UpdateSettings = { ...DEFAULT_UPDATE_SETTINGS }
   let status: UpdateStatus = { state: deps.isPackaged ? 'idle' : 'dev', currentVersion: deps.version }
@@ -58,7 +58,11 @@ export function createUpdater(deps: { send: (channel: string, payload: unknown) 
   const RETRY_DELAYS_MS = [10_000, 60_000]
   let retrying = false
   let retryTimer: NodeJS.Timeout | null = null
+  let checkTimer: NodeJS.Timeout | null = null
+  let stopped = false
+  let installing = false
   async function check(attempt = 0) {
+    if (stopped) return status
     const u = await getUpdater()
     if (!u) return status
     if (retryTimer) { clearTimeout(retryTimer); retryTimer = null }
@@ -69,7 +73,7 @@ export function createUpdater(deps: { send: (channel: string, payload: unknown) 
       const message = e instanceof Error ? e.message : String(e)
       if (isTransientUpdateError(message) && attempt < RETRY_DELAYS_MS.length) {
         emit({ type: 'checking' })
-        retryTimer = setTimeout(() => { retryTimer = null; void check(attempt + 1) }, RETRY_DELAYS_MS[attempt])
+        retryTimer = setTimeout(() => { retryTimer = null; if (!stopped) void check(attempt + 1) }, RETRY_DELAYS_MS[attempt])
         retryTimer.unref?.()
       } else emit({ type: 'error', message: updateErrorText(message) })
     } finally { retrying = false }
@@ -80,12 +84,19 @@ export function createUpdater(deps: { send: (channel: string, payload: unknown) 
     /** 앱 시작 시 호출: 자동 확인이 켜져 있으면 지금 확인하고, 이후 1시간마다 주기를 살핀다 */
     async start() {
       await load()
+      if (stopped) return
       const tick = () => {
         if (shouldAutoCheck(settings, status)) void check()
       }
       tick()
-      setInterval(tick, 60 * 60 * 1000)
+      checkTimer = setInterval(tick, 60 * 60 * 1000)
     },
+    stop() {
+      stopped = true
+      if (retryTimer) clearTimeout(retryTimer)
+      if (checkTimer) clearInterval(checkTimer)
+    },
+    disableAutomaticInstall() { if (updater) updater.autoInstallOnAppQuit = false },
     api: {
       updateStatus: () => status,
       updateCheck: () => check(),
@@ -102,7 +113,13 @@ export function createUpdater(deps: { send: (channel: string, payload: unknown) 
       /** 받아둔 업데이트를 설치하고 앱을 다시 연다 */
       async updateInstall() {
         const u = await getUpdater()
-        if (u && status.state === 'downloaded') setImmediate(() => { deps.beforeInstall?.(); u.quitAndInstall() })
+        if (u && status.state === 'downloaded' && !installing) {
+          installing = true
+          setImmediate(() => { void (async () => {
+            try { await deps.beforeInstall?.(); u.quitAndInstall() }
+            catch (error) { installing = false; u.autoInstallOnAppQuit = false; emit({ type: 'error', message: updateErrorText(error instanceof Error ? error.message : String(error)) }) }
+          })() })
+        }
       },
       updateSettings: () => settings,
       async saveUpdateSettings(next: UpdateSettings) {

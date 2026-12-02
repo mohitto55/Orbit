@@ -10,6 +10,7 @@ import { terminalFilePastes } from '../../../core/terminalFiles'
 import { AgentOptionsFields } from '../AgentOptionsFields'
 import type { AgentOptions } from '../../../core/agentModel'
 import { useAccounts, remainingQuota } from '../AccountStatus'
+import { accountBlock, defaultAccountId, type AgentProvider } from '../../../core/agentAccounts'
 
 interface Output { id: string; data: string; sequence: number }
 type Editing = { kind: 'tab'; id: string } | { kind: 'new-group' } | { kind: 'group'; id: string }
@@ -41,6 +42,7 @@ export default function Terminals({ visible, focus, onGraphs }: { visible: boole
   const [opening, setOpening] = useState(false)
   const [editing, setEditing] = useState<Editing | null>(null)
   const [configuring, setConfiguring] = useState<{ id: string; title: string; kind: 'claude' | 'codex'; value: AgentOptions } | null>(null)
+  const [switching, setSwitching] = useState<{ sourceId: string; kind: AgentProvider; targetId: string } | null>(null)
   const [updating, setUpdating] = useState(false)
   const [name, setName] = useState('')
   const view = 'terms'
@@ -53,6 +55,7 @@ export default function Terminals({ visible, focus, onGraphs }: { visible: boole
   const mounted = useRef(false)
   const xterms = useRef(new Map<string, { term: Terminal; fit: FitAddon; host: HTMLDivElement; sequence: number; kind: TerminalKind }>()).current
   const pending = useRef(new Map<string, Output[]>()).current
+  const openingSwitch = useRef(false)
   const snapshots = useRef(new Map<string, TerminalSnapshot>()).current
   const busy = loading || opening || updating
   const shownTabs = tabs.filter((tab) => activeGroup === 'all' || (activeGroup === 'ungrouped' ? !tab.groupId : tab.groupId === activeGroup))
@@ -60,6 +63,11 @@ export default function Terminals({ visible, focus, onGraphs }: { visible: boole
   const activeTab = tabs.find((tab) => tab.id === active)
   const { rows: accounts } = useAccounts()
   const activeAccount = accounts.find((row) => row.id === activeTab?.accountId)
+  const otherAccounts = activeTab?.kind === 'claude' || activeTab?.kind === 'codex'
+    ? accounts.filter((row) => row.provider === activeTab.kind && row.enabled && row.id !== (activeTab.accountId ?? defaultAccountId(activeTab.kind)))
+    : []
+  const targetAccount = accounts.find((row) => row.id === switching?.targetId && row.provider === switching.kind)
+  const targetBlock = targetAccount ? accountBlock(targetAccount, targetAccount.observation) : undefined
   const canDropFiles = visible && view === 'terms' && !busy && !editing && !configuring && !!activeTab && activeTab.exited === undefined
 
   useEffect(() => {
@@ -361,6 +369,21 @@ export default function Terminals({ visible, focus, onGraphs }: { visible: boole
     finally { if (mounted.current) setOpening(false) }
   }
 
+  async function openUnderOtherAccount() {
+    if (!switching || busy || targetBlock || openingSwitch.current) return
+    openingSwitch.current = true
+    setOpening(true)
+    try {
+      const snapshot = await api.termCreate(switching.kind, undefined, undefined, switching.targetId)
+      if (!mounted.current) return
+      remember(snapshot)
+      setTabs((all) => all.some((tab) => tab.id === snapshot.id) ? all : [...all, snapshot])
+      setActive(snapshot.id)
+      setSwitching(null)
+    } catch (error) { errorToast(error) }
+    finally { openingSwitch.current = false; if (mounted.current) setOpening(false) }
+  }
+
   async function close(id: string) {
     if (busy) return
     setUpdating(true)
@@ -461,6 +484,7 @@ export default function Terminals({ visible, focus, onGraphs }: { visible: boole
       </div>
       <div className="term-group-tools">
         {activeAccount && <span className="small" title={activeAccount.configDir}>현재 세션: {activeAccount.observation?.email ?? activeAccount.label} · {remainingQuota(activeAccount)}</span>}
+        {activeTab && activeTab.kind !== 'shell' && <button disabled={busy || !otherAccounts.length} title={otherAccounts.length ? '기존 대화를 유지하고 다른 계정으로 새 대화를 시작합니다' : '사용 가능한 다른 계정을 먼저 등록하세요'} onClick={() => setSwitching({ sourceId: activeTab.id, kind: activeTab.kind as AgentProvider, targetId: otherAccounts[0].id })}>새 계정으로 새 터미널</button>}
         <span className="small muted">탭·그룹을 끌어 정리하세요. 사진·파일은 아래 터미널에 놓아 추가할 수 있습니다.</span>
         {activeTab && activeTab.kind !== 'shell' && <button disabled={busy} aria-label="세션 모델·Effort 설정" onClick={() => setConfiguring({ id: activeTab.id, title: activeTab.title, kind: activeTab.kind as 'claude' | 'codex', value: { model: activeTab.model, effort: activeTab.effort } })}>
           Model: {activeTab.model ?? '기본값'} · Effort: {activeTab.effort ?? '기본값'}
@@ -513,6 +537,16 @@ export default function Terminals({ visible, focus, onGraphs }: { visible: boole
           {tabs.find((tab) => tab.id === configuring.id)?.activity === 'working' && <p className="small muted">현재 작업이 끝나면 설정을 적용할 수 있습니다.</p>}
           <div className="row end"><button type="button" disabled={updating} onClick={() => setConfiguring(null)}>취소</button><button className="primary" type="submit" disabled={busy || tabs.find((tab) => tab.id === configuring.id)?.activity === 'working'}>{updating ? '적용 중…' : '적용'}</button></div>
         </form>
+      </Modal>}
+      {switching && <Modal title="새 계정으로 새 터미널" onClose={() => { if (!opening) setSwitching(null) }}>
+        <p>기존 대화와 터미널은 그대로 유지합니다. 선택한 계정으로 새 대화를 시작합니다.</p>
+        <div className="field"><label htmlFor="new-terminal-account">새 터미널 계정</label><select id="new-terminal-account" value={switching.targetId} disabled={opening} onChange={(event) => setSwitching({ ...switching, targetId: event.target.value })}>
+          {!targetAccount && <option value={switching.targetId} disabled>등록 해제된 계정 · 다른 계정을 선택하세요</option>}
+          {accounts.filter((row) => row.provider === switching.kind && row.id !== (tabs.find((tab) => tab.id === switching.sourceId)?.accountId ?? defaultAccountId(switching.kind))).map((row) => <option key={row.id} value={row.id} disabled={!row.enabled}>{row.label}{row.enabled ? ` · ${remainingQuota(row)}` : ' · 사용 중지'}</option>)}
+        </select></div>
+        {!targetAccount && <p role="alert">선택한 계정이 등록 해제되었습니다. 다른 계정을 선택하세요.</p>}
+        {targetBlock && <p role="alert">새 작업 실행 보류: {targetBlock.message}{targetBlock.retryAt ? ` · 다시 시도: ${new Date(targetBlock.retryAt).toLocaleString()}` : ''}. 계정·쿼터에서 로그인하거나 사용량을 새로고침할 수 있습니다.</p>}
+        <div className="row end"><button disabled={opening} onClick={() => setSwitching(null)}>취소</button><button className="primary" disabled={opening || !targetAccount || !!targetBlock} onClick={() => void openUnderOtherAccount()}>{opening ? '여는 중…' : '새 터미널 열기'}</button></div>
       </Modal>}
     </div>
   )

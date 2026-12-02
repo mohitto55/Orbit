@@ -8,7 +8,7 @@ import { readMd } from '../../src/core/md'
 
 export type Orbit = { app: ElectronApplication; page: Page; ctx: Ctx; directory: string; isolatedHome: string }
 
-export const test = base.extend<{ orbit: Orbit; accountState: unknown }>({
+export const test = base.extend<{ orbit: Orbit; accountState: unknown | ((directory: string) => unknown | Promise<unknown>) }>({
   accountState: [undefined, { option: true }],
   orbit: async ({ accountState }, use, testInfo) => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'orbit-ui-'))
@@ -16,7 +16,11 @@ export const test = base.extend<{ orbit: Orbit; accountState: unknown }>({
     const isolatedHome = path.join(directory, 'home')
     await fs.mkdir(profile)
     await fs.mkdir(isolatedHome)
-    if (accountState) { await fs.mkdir(path.join(profile, 'agent-accounts')); await fs.writeFile(path.join(profile, 'agent-accounts/accounts.json'), JSON.stringify(accountState)) }
+    if (accountState) {
+      const state = typeof accountState === 'function' ? await accountState(directory) : accountState
+      await fs.mkdir(path.join(profile, 'agent-accounts'))
+      await fs.writeFile(path.join(profile, 'agent-accounts/accounts.json'), JSON.stringify(state))
+    }
     const ctx = await createProject(path.join(directory, 'project'), 'Markdown UI QA')
     const bootstrap = path.join(directory, 'launch.cjs')
     // Only the test process receives this profile. Launch the production entry point,

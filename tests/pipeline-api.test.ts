@@ -34,7 +34,7 @@ describe('원본 → 실행 → 기록 API', () => {
       await expect(api.runPipelineBatch({ pipelineId: list.id, values: { target: tasks.slice(1, 3).map((t) => t.id).join('\n') } })).rejects.toThrow('완료·취소된 할일')
       // 기록은 당시 입력을 그대로 보존하므로 재실행도 그 스냅샷을 사용한다.
       expect((await api.retryPipeline(run.runId)).status).toBe('done')
-    } finally { api.closeProject() }
+    } finally { await api.closeProject() }
   })
 
   it('배치 실행·원본 필터·동일 입력 재실행·프로젝트별 재시작 복원을 잇는다', async () => {
@@ -54,7 +54,7 @@ describe('원본 → 실행 → 기록 API', () => {
     expect(retry.nodes.print.output).not.toContain('지금은 바뀐 내용')
     expect(retry.retryOf).toBe(runs[0].runId)
     expect(api.listPipelineRuns().total).toBe(3)
-    api.closeProject() // 종료 직전 생성된 기록도 저장을 마감한다.
+    await api.closeProject() // 종료 직전 생성된 기록도 저장을 마감한다.
     expect(api.pipelineRuns()).toEqual([])
     const restarted = createApi(deps)
     await restarted.openProject(project.projectDir)
@@ -62,7 +62,7 @@ describe('원본 → 실행 → 기록 API', () => {
     expect((await restarted.pipelineExecution(retry.runId)).state.nodes.print.output).toContain('원래 내용 첫째')
     await restarted.createProject(path.join(dir, 'other'))
     expect(restarted.listPipelineRuns().total).toBe(0)
-    restarted.closeProject()
+    await restarted.closeProject()
   })
 
   it('삭제된 입력이 섞인 배치는 하나도 실행하지 않고 변경 입력에는 변경 전후 원문을 담는다', async () => {
@@ -78,6 +78,6 @@ describe('원본 → 실행 → 기록 API', () => {
     expect(run.nodes.print.output).toContain('Before:\n이전 내용')
     expect(run.nodes.print.output).toContain('After:\n변경한 내용')
     expect((await api.pipelineExecution(run.runId)).options.snapshot?.env.sources?.[0].version).toBe(change.created)
-    api.closeProject()
+    await api.closeProject()
   })
 })

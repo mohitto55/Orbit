@@ -1,12 +1,46 @@
-import { existsSync, readFileSync, realpathSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'fs'
 import path from 'path'
-import { createHash } from 'crypto'
+import { createHash, randomUUID } from 'crypto'
 
 export function accountHomeKey(home: string): string {
   let canonical = path.resolve(home)
   try { canonical = realpathSync(canonical) } catch { /* 새 계정은 첫 로그인 전에는 폴더가 없을 수 있다. */ }
   if (process.platform === 'win32') canonical = canonical.toLowerCase()
   return createHash('sha256').update(canonical).digest('hex')
+}
+
+function generationFile(home: string, quotaDir: string): string { return path.join(quotaDir, `${accountHomeKey(home)}.generation`) }
+
+export function quotaCaptureFile(home: string, quotaDir: string, generation: string): string {
+  return path.join(quotaDir, `${accountHomeKey(home)}.${generation}.json`)
+}
+
+export function readCaptureGeneration(home: string, quotaDir: string): string | undefined {
+  try {
+    const value = readFileSync(generationFile(home, quotaDir), 'utf8').trim()
+    return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value) ? value : undefined
+  } catch { return }
+}
+
+export function rotateCaptureGeneration(home: string, quotaDir: string): string {
+  mkdirSync(quotaDir, { recursive: true })
+  const file = generationFile(home, quotaDir), temp = `${file}.${randomUUID()}.tmp`, generation = randomUUID()
+  try { writeFileSync(temp, generation); renameSync(temp, file) }
+  finally { rmSync(temp, { force: true }) }
+  return generation
+}
+
+function ensureCaptureGeneration(home: string, quotaDir: string): string {
+  const current = readCaptureGeneration(home, quotaDir)
+  if (current) return current
+  mkdirSync(quotaDir, { recursive: true })
+  const generation = randomUUID()
+  try { writeFileSync(generationFile(home, quotaDir), generation, { flag: 'wx' }); return generation }
+  catch {
+    const raced = readCaptureGeneration(home, quotaDir)
+    if (raced) return raced
+    return rotateCaptureGeneration(home, quotaDir)
+  }
 }
 
 /** CLI가 제공한 한도 수치만 저장하고 기존 사용자 상태 표시줄에는 원래 입력을 전달한다. */
@@ -30,11 +64,13 @@ process.stdin.on('end', () => {
       let home = path.resolve(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'));
       try { home = fs.realpathSync(home); } catch {}
       if (process.platform === 'win32') home = home.toLowerCase();
-      const file = path.join(config.quotaDir, crypto.createHash('sha256').update(home).digest('hex') + '.json');
-      const temp = file + '.' + crypto.randomUUID() + '.tmp';
-      fs.mkdirSync(config.quotaDir, { recursive: true });
-      try { fs.writeFileSync(temp, JSON.stringify({ at: new Date().toISOString(), rate_limits: windows })); fs.renameSync(temp, file); }
-      finally { try { fs.rmSync(temp, { force: true }); } catch {} }
+      if (typeof config.generation === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(config.generation)) {
+        const file = path.join(config.quotaDir, crypto.createHash('sha256').update(home).digest('hex') + '.' + config.generation + '.json');
+        const temp = file + '.' + crypto.randomUUID() + '.tmp';
+        fs.mkdirSync(config.quotaDir, { recursive: true });
+        try { fs.writeFileSync(temp, JSON.stringify({ at: new Date().toISOString(), generation: config.generation, rate_limits: windows })); fs.renameSync(temp, file); }
+        finally { try { fs.rmSync(temp, { force: true }); } catch {} }
+      }
     }
   } catch {}
   if (config.command) {
@@ -59,6 +95,6 @@ export function prepareQuotaCapture(dir: string, cwd: string, home: string, quot
   }
   const bash = [process.env.CLAUDE_CODE_GIT_BASH_PATH, path.join(process.env.ProgramFiles || 'C:/Program Files', 'Git/bin/bash.exe'), path.join(process.env.LOCALAPPDATA || '', 'Programs/Git/bin/bash.exe')].find((file) => file && existsSync(file))
   writeFileSync(path.join(dir, 'quota-status.cjs'), quotaCaptureScript)
-  writeFileSync(path.join(dir, 'quota-config.json'), JSON.stringify({ quotaDir, command: typeof previous.command === 'string' ? previous.command : undefined, shell: process.platform === 'win32' ? bash ?? 'powershell.exe' : process.env.SHELL || '/bin/sh' }))
+  writeFileSync(path.join(dir, 'quota-config.json'), JSON.stringify({ quotaDir, generation: ensureCaptureGeneration(home, quotaDir), command: typeof previous.command === 'string' ? previous.command : undefined, shell: process.platform === 'win32' ? bash ?? 'powershell.exe' : process.env.SHELL || '/bin/sh' }))
   return { ...previous, type: 'command', command }
 }

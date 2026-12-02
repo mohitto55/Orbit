@@ -5,7 +5,7 @@ import path from 'path'
 import { TerminalManager, terminalCommand, validateSessionId, type TerminalActivity, type TerminalEvents, type TerminalInfo, type TerminalKind, type TerminalSnapshot } from './terminal'
 import { encodeClaudeProjectDir } from './drift'
 import { codexMetadataFiles, readCodexMetadata, sameProjectPath } from './sessionMetadata'
-import { beginOutputCapture, bindCaptureSession, captureCodexResult, recoverClaudeTurn, submittedClaudeSession, capturePromptHash, endOutputCapture, readAgentError, readAgentOutput, freezeTerminalIntegration, prepareTerminalIntegration, readCliLaunch, resumeOptions, shellQuote, takeAgentSignals, withTerminalModel, withTerminalEffort, type CliLaunch } from './terminalIntegration'
+import { awaitTerminalHelpers, beginOutputCapture, bindCaptureSession, captureCodexResult, recoverClaudeTurn, submittedClaudeSession, capturePromptHash, endOutputCapture, readAgentError, readAgentOutput, freezeTerminalIntegration, prepareTerminalIntegration, readCliLaunch, resumeOptions, shellQuote, takeAgentSignals, withTerminalModel, withTerminalEffort, type CliLaunch } from './terminalIntegration'
 import { messageRoot, readMessageLog, writeMessageScope, type MessageBinding, type MessageScope } from './sessionMessages'
 import { CodexCaptureReader } from './codexCapture'
 import { effortProblem, modelProblem, type AgentOptions } from './agentModel'
@@ -102,8 +102,12 @@ export class TerminalWorkspace {
   private groups: TerminalGroup[] = []
   private activeGroup = 'all'
   private manager: TerminalManager
+  private transitions = new Set<string>()
+  private teardowns = new Set<Promise<void>>()
+  private teardownFailures: unknown[] = []
   private timer: NodeJS.Timeout | null = null
   private stopped = false
+  private suspendPromise: Promise<void> | null = null
   private restoring = false
   private restoreLaunches = new Map<string, CliLaunch | undefined>()
   private binding: Promise<void> | null = null
@@ -184,6 +188,8 @@ export class TerminalWorkspace {
         this.commands.delete(id)
         const tab = this.tabs.get(id)
         if (tab) {
+          try { freezeTerminalIntegration(this.integrationDir(id)) }
+          catch (error) { events.onError?.(`터미널 연동 종료 실패: ${String(error)}`) }
           tab.exited = code
           if (tab.activity === 'working') this.setActivity(tab, 'idle')
         }
@@ -294,6 +300,7 @@ export class TerminalWorkspace {
 
   /** 새 탭을 연다. resume을 주면 로컬에 저장된 그 대화를 이어서 연다. */
   create(kind: TerminalKind, settings: ProjectSettings, cols = 100, rows = 30, options: AgentOptions & AccountOptions & { title?: string; resume?: string } = {}): TerminalSnapshot {
+    if (this.stopped) throw new Error('터미널 작업 공간이 닫혔습니다')
     if (!['shell', 'claude', 'codex'].includes(kind)) throw new Error('지원하지 않는 터미널 종류입니다')
     if (options.resume) validateSessionId(options.resume)
     const model = kind !== 'shell' ? options.model?.trim() || undefined : undefined
@@ -311,6 +318,7 @@ export class TerminalWorkspace {
   }
 
   private launch(tab: SavedTab, settings: ProjectSettings, restoring: boolean, sequence = 0): void {
+    if (this.stopped || this.tabs.get(tab.id) !== tab) throw new Error('터미널이 닫혔습니다')
     this.codexFiles.delete(tab.id)
     this.captures.delete(tab.id)
     this.pendingSubmits.delete(tab.id)
@@ -630,14 +638,35 @@ export class TerminalWorkspace {
 
   async restart(id: string, settings: ProjectSettings): Promise<TerminalSnapshot> {
     const tab = this.tabs.get(id)
-    if (!tab) throw new Error('터미널을 찾을 수 없습니다')
-    await this.bindCodex()
-    this.manager.kill(id)
-    if (tab.activity === 'working') this.setActivity(tab, 'idle')
-    delete tab.exited
-    this.launch(tab, settings, true)
-    this.activate(id)
-    return this.snapshot(tab)
+    if (!tab || this.stopped) throw new Error('터미널이 닫혔습니다')
+    const release = this.beginTransition(id)
+    try {
+      await this.bindCodex()
+      if (this.stopped || this.tabs.get(id) !== tab) throw new Error('터미널이 닫혔습니다')
+      const generation = freezeTerminalIntegration(this.integrationDir(id))
+      await this.trackTeardown(Promise.allSettled([this.manager.kill(id), awaitTerminalHelpers(this.integrationDir(id), generation)]).then((results) => {
+        const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
+        if (failure) throw failure.reason
+      }))
+      if (this.stopped || this.tabs.get(id) !== tab) throw new Error('터미널이 닫혔습니다')
+      if (tab.activity === 'working') this.setActivity(tab, 'idle')
+      delete tab.exited
+      this.launch(tab, settings, true)
+      this.activate(id)
+      return this.snapshot(tab)
+    } finally { release() }
+  }
+
+  private beginTransition(id: string): () => void {
+    if (this.transitions.has(id)) throw new Error('터미널을 전환하는 중입니다')
+    this.transitions.add(id)
+    return () => { this.transitions.delete(id) }
+  }
+
+  private trackTeardown(work: Promise<void>): Promise<void> {
+    this.teardowns.add(work)
+    void work.then(() => { this.teardowns.delete(work) }, (error: unknown) => { this.teardowns.delete(work); this.teardownFailures.push(error) })
+    return work
   }
 
   /** 전역 CLI 설정을 바꾸지 않고 같은 탭·대화를 지정한 모델로 재개한다. */
@@ -650,6 +679,8 @@ export class TerminalWorkspace {
   async setAgentOptions(id: string, options: AgentOptions, settings: ProjectSettings): Promise<void> {
     const tab = this.tabs.get(id)
     if (!tab || this.stopped) throw new Error('터미널이 닫혔습니다')
+    const release = this.beginTransition(id)
+    try {
     this.syncLaunch(tab)
     if (tab.kind === 'shell') throw new Error('Claude Code·Codex 터미널에서 모델을 지정할 수 있습니다')
     const kind = tab.kind
@@ -677,15 +708,21 @@ export class TerminalWorkspace {
     }
     terminalCommand(tab.kind, settings, tab.sessionId) // 재개 명령이 잘못됐으면 기존 프로세스를 유지한다.
     const sequence = this.manager.snapshot(id)?.sequence ?? 0
+    const generation = freezeTerminalIntegration(this.integrationDir(id))
+    await this.trackTeardown(Promise.allSettled([this.manager.kill(id), awaitTerminalHelpers(this.integrationDir(id), generation)]).then((results) => {
+      const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
+      if (failure) throw failure.reason
+    }))
+    if (this.stopped || this.tabs.get(id) !== tab) throw new Error('터미널이 닫혔습니다')
     tab.model = model
     tab.effort = effort
-    this.manager.kill(id)
     try { this.launch(tab, settings, true, sequence) }
     catch (error) { tab.exited = -1; this.save(); this.events.onChange?.(this.info(tab)); throw error }
     this.save()
     this.events.onChange?.(this.info(tab))
     await this.whenReady(id)
     if (this.get(id)?.kind !== kind) throw new Error('에이전트가 종료되었습니다. 모델·Effort와 CLI 실행 설정을 확인하세요')
+    } finally { release() }
   }
 
   write(id: string, data: string): void {
@@ -747,7 +784,14 @@ export class TerminalWorkspace {
     this.save()
     return this.snapshot(tab)
   }
-  kill(id: string): void {
+  async kill(id: string): Promise<void> {
+    if (this.stopped) return this.suspendPromise ?? Promise.resolve()
+    let generation: string | undefined
+    let freezeError: unknown
+    if (this.tabs.has(id)) {
+      try { generation = freezeTerminalIntegration(this.integrationDir(id)) }
+      catch (error) { freezeError = error }
+    }
     this.codexFiles.delete(id)
     this.captures.delete(id)
     this.tabs.delete(id)
@@ -755,31 +799,53 @@ export class TerminalWorkspace {
     this.codexStatusTabs.delete(id)
     this.shellPastes.delete(id)
     this.commands.delete(id)
-    this.manager.kill(id)
+    const closing = this.manager.kill(id)
     this.reconcileActive()
-    this.save()
+    let saveError: unknown
+    try { this.save() } catch (error) { saveError = error }
+    await this.trackTeardown(Promise.allSettled([closing, awaitTerminalHelpers(this.integrationDir(id), generation)]).then((results) => {
+      const failures = [freezeError, saveError, ...results.filter((result): result is PromiseRejectedResult => result.status === 'rejected').map(result => result.reason)].filter(Boolean)
+      if (failures.length) throw new AggregateError(failures, '터미널 종료 정리 실패')
+    }))
   }
-  suspend(persist = true): void {
-    if (this.stopped) return
+  suspend(persist = true): Promise<void> {
+    if (this.suspendPromise) return this.suspendPromise
     this.stopped = true
+    this.suspendPromise = this.finishSuspend(persist)
+    return this.suspendPromise
+  }
+  private async finishSuspend(persist: boolean): Promise<void> {
     clearInterval(this.monitor)
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
-    try {
-      if (persist) {
-        if (this.restoring) {
-          // 중단된 재접속의 새 generation/종료 훅이 원래 CLI 세션을 셸로 바꾸지 않게 한다.
-          for (const [id, launch] of this.restoreLaunches) {
+    const helpers: Promise<void>[] = []
+    const failures: unknown[] = []
+    for (const tab of this.tabs.values()) {
+      const dir = this.integrationDir(tab.id)
+      if (persist && !this.restoring) {
+        try { this.syncLaunch(tab) } catch (error) { failures.push(error) }
+      }
+      let generation: string | undefined
+      try { generation = freezeTerminalIntegration(dir) } catch (error) { failures.push(error) }
+      helpers.push(awaitTerminalHelpers(dir, generation))
+    }
+    if (persist) {
+      if (this.restoring) {
+        // 중단된 재접속의 새 generation/종료 훅이 원래 CLI 세션을 셸로 바꾸지 않게 한다.
+        for (const [id, launch] of this.restoreLaunches) {
+          try {
             const state = path.join(this.integrationDir(id), 'state.json')
             if (launch) writeFileSync(state, JSON.stringify({ ...launch, frozen: true }))
             else rmSync(state, { force: true })
-          }
-        } else {
-          for (const tab of this.tabs.values()) { this.syncLaunch(tab); freezeTerminalIntegration(this.integrationDir(tab.id)) }
-          this.save()
+          } catch (error) { failures.push(error) }
         }
+      } else {
+        try { this.save() } catch (error) { failures.push(error) }
       }
-    } finally { this.manager.killAll() }
+    }
+    const results = await Promise.allSettled([this.manager.killAll(), ...helpers, ...this.teardowns])
+    failures.push(...this.teardownFailures, ...results.filter((result): result is PromiseRejectedResult => result.status === 'rejected').map(result => result.reason))
+    if (failures.length) throw new AggregateError(failures, '터미널 종료 정리 실패')
   }
   private save(): void {
     // 복원 중 탭마다 전체 출력 파일을 다시 쓰지 않는다. 중단돼도 원본은 보존한다.

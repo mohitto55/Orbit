@@ -10,7 +10,7 @@ import { encodeClaudeProjectDir } from '../src/core/drift'
 import { tempDir } from './helpers'
 
 const workspaces: TerminalWorkspace[] = []
-afterEach(() => { for (const workspace of workspaces.splice(0)) workspace.suspend(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
+afterEach(async () => { for (const workspace of workspaces.splice(0)) await workspace.suspend(); vi.restoreAllMocks(); vi.unstubAllEnvs() })
 
 it('모델 제안은 로컬 CLI 목록을 사용하고 숨긴 항목·잘못된 값은 제외하며 직접 입력을 지원한다', async () => {
   const dir = await tempDir('orbit-models-')
@@ -62,9 +62,10 @@ async function setup() {
   const ptys: (IPty & { emit: (data: string) => void })[] = []
   const spawn = vi.fn((): IPty => {
     let onData: (data: string) => void = () => {}
-    const pty = { pid: ptys.length + 1, cols: 100, rows: 30, process: 'shell', handleFlowControl: false,
-      onData: (cb: typeof onData) => { onData = cb; return { dispose() {} } }, onExit: () => ({ dispose() {} }),
-      emit: (data: string) => onData(data), write: vi.fn(), kill: vi.fn(), resize() {}, clear() {}, pause() {}, resume() {} }
+    let onExit: (event: { exitCode: number }) => void = () => {}
+    const pty = { pid: -(ptys.length + 1), cols: 100, rows: 30, process: 'shell', handleFlowControl: false,
+      onData: (cb: typeof onData) => { onData = cb; return { dispose() {} } }, onExit: (cb: typeof onExit) => { onExit = cb; return { dispose() {} } },
+      emit: (data: string) => onData(data), write: vi.fn(), kill: vi.fn(() => queueMicrotask(() => onExit({ exitCode: 0 }))), resize() {}, clear() {}, pause() {}, resume() {} }
     ptys.push(pty); return pty
   })
   const events = { onData() {}, onExit() {}, onChange: vi.fn() }
@@ -86,7 +87,7 @@ it.each(['claude', 'codex'] as const)('%s 새 세션은 노드 모델로 시작�
   await h.workspace.setModel(first.id, 'model-a', settings)
   expect(h.ptys[0].kill).not.toHaveBeenCalled()
   expect(h.ptys).toHaveLength(2)
-  h.workspace.suspend()
+  await h.workspace.suspend()
   const restored = h.create(); await restored.restore(settings)
   expect(restored.state().tabs.map((tab) => [tab.id, tab.model])).toEqual([[first.id, 'model-a'], [second.id, 'model-b']])
   expect(command(2)).toContain(`--model ${shellQuote('model-b')}`) // 선택한 탭부터 복원
@@ -138,7 +139,7 @@ it.each(['claude', 'codex'] as const)('[TE-F01-AC13] %s 새 세션의 모델·ef
   expect(command).toContain(kind === 'codex' ? 'model_reasoning_effort="high"' : `--effort ${shellQuote('high')}`)
   await h.workspace.setAgentOptions(first.id, { effort: 'high' }, h.settings)
   expect(h.ptys).toHaveLength(3)
-  h.workspace.suspend()
+  await h.workspace.suspend()
   const restored = h.create(); await restored.restore(h.settings)
   expect(restored.state().tabs.map((tab) => [tab.id, tab.model, tab.effort])).toEqual([[first.id, 'model-a', 'high'], [other.id, 'other-model', 'low']])
 })

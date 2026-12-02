@@ -1,22 +1,23 @@
 import { promises as fs } from 'fs'
 import path from 'path'
 import { afterEach, expect, it, vi } from 'vitest'
+import { spawn as ptySpawn, type IPty } from 'node-pty'
 import { ProjectWindows } from '../src/main/projectWindows'
 import { AgentAccountStore } from '../src/main/agentAccountStore'
 import type { Pipeline } from '../src/core/pipeline'
 import type { TerminalSnapshot } from '../src/core/terminal'
 import { tempDir } from './helpers'
 
-vi.mock('node-pty', () => ({ spawn: vi.fn(() => ({ pid: 1, write() {}, kill() {}, resize() {}, onData: () => ({ dispose() {} }), onExit: () => ({ dispose() {} }) })) }))
+vi.mock('node-pty', () => ({ spawn: vi.fn(() => { let exit: ((event: { exitCode: number }) => void) | undefined; return { pid: 1, write() {}, kill() { queueMicrotask(() => exit?.({ exitCode: 0 })) }, resize() {}, onData: () => ({ dispose() {} }), onExit: (listener: (event: { exitCode: number }) => void) => { exit = listener; return { dispose() {} } } } }) }))
 const cleanups: (() => Promise<void>)[] = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); vi.unstubAllEnvs() })
-async function fixture() {
-  const dir = await tempDir('orbit-windows-'), send = vi.fn(), unwatch = vi.fn(), watch = vi.fn(() => unwatch)
+async function fixture(registerCleanup = true) {
+  const dir = await tempDir('orbit-windows-'), send = vi.fn(), unwatch = vi.fn(async () => {}), watch = vi.fn(() => unwatch)
   vi.stubEnv('CODEX_HOME', path.join(dir, 'codex')); vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(dir, 'claude'))
   const accounts = new AgentAccountStore(path.join(dir, 'accounts'), () => {}, async () => ({ checkedAt: new Date().toISOString(), loggedIn: true, windows: [] }))
   let now = Date.now()
   const windows = new ProjectWindows({ recentFile: path.join(dir, 'recent.json'), pickFolder: async () => null, send, watch, accounts, scheduleNow: () => now })
-  cleanups.push(async () => { await windows.closeWindow(1); await windows.closeWindow(2); await windows.closeWindow(3); windows.shutdown(); await fs.rm(dir, { recursive: true, force: true, maxRetries: 3 }) })
+  if (registerCleanup) cleanups.push(async () => { await windows.closeWindow(1); await windows.closeWindow(2); await windows.closeWindow(3); await windows.shutdown(); await fs.rm(dir, { recursive: true, force: true, maxRetries: 3 }) })
   for (const id of [1, 2, 3]) windows.register(id)
   return { dir, windows, accounts, send, watch, unwatch, advance: (ms: number) => { now += ms } }
 }
@@ -42,6 +43,45 @@ it('같은 프로젝트를 여러 창에서 열어도 예약을 한 번만 실�
   expect(f.send.mock.calls.filter((call) => call[1] === 'term-restarted').map((call) => call[0])).toEqual([3])
   await f.windows.closeWindow(2); await f.windows.closeWindow(3)
   expect(f.unwatch).toHaveBeenCalledTimes(1); expect(f.windows.all()).toHaveLength(0)
+})
+
+it('shutdown retains a detached last-window cleanup failure', async () => {
+  const f = await fixture(false)
+  try {
+    await f.windows.invoke(1, 'createProject', [path.join(f.dir, 'one')])
+    let rejectWatcher!: (reason: Error) => void
+    f.unwatch.mockImplementationOnce(() => new Promise<void>((_, reject) => { rejectWatcher = reject }))
+    const closing = f.windows.closeWindow(1)
+    await vi.waitFor(() => expect(f.unwatch).toHaveBeenCalledTimes(1))
+    const shutdown = f.windows.shutdown()
+    const closed = expect(closing).rejects.toThrow('프로젝트 정리 실패')
+    const stopped = expect(shutdown).rejects.toThrow('Orbit 종료 정리 실패')
+    rejectWatcher(new Error('watcher disposal failed'))
+    await closed
+    await stopped
+  } finally { await fs.rm(f.dir, { recursive: true, force: true, maxRetries: 3 }) }
+})
+
+it('shutdown waits for terminal teardown after watcher disposal fails', async () => {
+  const f = await fixture(false)
+  let onExit: (event: { exitCode: number }) => void = () => {}
+  const kill = vi.fn()
+  vi.mocked(ptySpawn).mockImplementationOnce(() => ({ pid: -1, cols: 100, rows: 30, process: 'shell', handleFlowControl: false,
+    onData: () => ({ dispose() {} }), onExit: (listener) => { onExit = listener; return { dispose() {} } },
+    write() {}, kill, resize() {}, clear() {}, pause() {}, resume() {} } as IPty))
+  try {
+    await f.windows.invoke(1, 'createProject', [path.join(f.dir, 'one')])
+    await f.windows.invoke(1, 'termCreate', ['shell'])
+    f.unwatch.mockRejectedValueOnce(new Error('watcher disposal failed'))
+    const shutdown = f.windows.shutdown()
+    let settled = false
+    void shutdown.then(() => { settled = true }, () => { settled = true })
+    await vi.waitFor(() => expect(kill).toHaveBeenCalledTimes(1))
+    await new Promise(resolve => setTimeout(resolve, 30))
+    expect(settled).toBe(false)
+    onExit({ exitCode: 0 })
+    await expect(shutdown).rejects.toThrow('Orbit 종료 정리 실패')
+  } finally { await fs.rm(f.dir, { recursive: true, force: true, maxRetries: 3 }) }
 })
 
 it('프로젝트와 이미지 기준 경로는 창별로 격리하고 열기 실패는 원래 프로젝트를 보존한다', async () => {

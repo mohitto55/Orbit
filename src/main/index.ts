@@ -57,14 +57,14 @@ function watch(ctx: Ctx, changed: () => void) {
     if (timer) clearTimeout(timer)
     timer = setTimeout(changed, 300)
   })
-  return () => { if (timer) clearTimeout(timer); void watcher.close().catch((error: unknown) => console.error('Orbit 파일 감시 종료 실패:', error)) }
+  return async () => { if (timer) clearTimeout(timer); await watcher.close() }
 }
 
 const accounts = new AgentAccountStore(path.join(app.getPath('userData'), 'agent-accounts'), () => {
   send('accounts-changed', null)
   // 다른 창에서 로그인·정책·사용량이 바뀌어도 대기 중인 예약에 적용한다.
   for (const api of projects.all()) void api.recheckAccountSchedules()?.catch((error: unknown) => console.error('계정 변경 후 예약 확인 실패:', error))
-}, (account) => probeAgentAccount(account, undefined, net.fetch))
+}, (account, signal) => probeAgentAccount(account, undefined, net.fetch, signal))
 const projects = new ProjectWindows({
   send: (id, channel, payload) => { const win = windows.get(id); if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, payload) },
   pickFolder: async () => {
@@ -196,24 +196,47 @@ app.whenReady().then(async () => {
     win.focus()
     win.webContents.send('quick-capture', null)
   })
-  setInterval(checkReminders, 10 * 60 * 1000)
-  setTimeout(checkReminders, 15 * 1000)
+  reminderInterval = setInterval(checkReminders, 10 * 60 * 1000)
+  reminderTimeout = setTimeout(checkReminders, 15 * 1000)
   void updater.start()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
 })
 
-let cleanedUp = false
-function cleanup() {
-  if (cleanedUp) return
-  cleanedUp = true
+let cleanupPromise: Promise<void> | null = null
+let quitReady = false
+let quitPending = false
+let reminderInterval: NodeJS.Timeout | null = null
+let reminderTimeout: NodeJS.Timeout | null = null
+function cleanup(): Promise<void> {
+  if (cleanupPromise) return cleanupPromise
   globalShortcut.unregisterAll()
-  // 종료 중 저장/PTY 오류가 Electron 오류 대화상자를 띄워 숨은 앱을 남기지 않게 한다.
-  projects.shutdown()
+  if (reminderInterval) clearInterval(reminderInterval)
+  if (reminderTimeout) clearTimeout(reminderTimeout)
+  updater.stop()
+  cleanupPromise = Promise.allSettled([
+    Promise.resolve().then(() => projects.shutdown()),
+    Promise.resolve().then(() => accounts.dispose())
+  ]).then((results) => {
+    const failures = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+    if (failures.length) throw new AggregateError(failures.map((result) => result.reason), 'Orbit 종료 정리 실패')
+  })
+  return cleanupPromise
 }
-app.on('before-quit', cleanup)
-app.on('will-quit', cleanup)
+app.on('before-quit', (event) => {
+  if (quitReady) return
+  event.preventDefault()
+  if (quitPending) return
+  quitPending = true
+  void cleanup().catch((error: unknown) => {
+    updater.disableAutomaticInstall()
+    console.error('Orbit 종료 정리 실패:', error)
+  }).finally(() => {
+    quitReady = true
+    app.quit()
+  })
+})
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })

@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'fs'
 import path from 'path'
 import { createHash, randomUUID } from 'crypto'
 import type { TerminalKind } from './terminal'
@@ -175,7 +175,32 @@ const mcpServer = String.raw`
 const fs = require('node:fs');
 const path = require('node:path');
 const dir = process.argv[2];
-process.env.ORBIT_TERMINAL_GENERATION = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')).generation;
+const ownerGeneration = process.argv[3];
+function owned() {
+  try {
+    const state = JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8'));
+    return !!ownerGeneration && state.generation === ownerGeneration && !state.frozen;
+  } catch { return false; }
+}
+// Registration precedes the first RPC response, so shutdown can acknowledge
+// every helper that was admitted to this generation, even under an outside CLI.
+const registry = path.join(dir, 'mcp-helpers');
+fs.mkdirSync(registry, { recursive: true });
+const registration = path.join(registry, ownerGeneration + '.' + process.pid + '.' + require('node:crypto').randomUUID());
+fs.writeFileSync(registration, '');
+process.on('exit', () => { try { fs.rmSync(registration, { force: true }); } catch {} });
+try {
+  if (!owned()) process.exit(0);
+} catch { process.exit(0); }
+process.env.ORBIT_TERMINAL_GENERATION = ownerGeneration;
+// A CLI may keep stdio open after its Orbit tab closes (including when another
+// host inherited the MCP configuration). This server belongs to the tab's
+// generation, so a frozen/replaced generation must release its executable.
+const ownerTimer = setInterval(() => {
+  if (owned()) return;
+  process.exit(0);
+}, 100);
+ownerTimer.unref();
 const TOOL = 'submit_output';
 const messages = require('./messages.cjs');
 const messageTools = [
@@ -201,7 +226,10 @@ function check(value, schema, at) {
   }
 }
 function capture() {
-  try { return JSON.parse(fs.readFileSync(path.join(dir, 'capture.json'), 'utf8')); } catch { return null; }
+  try {
+    const request = JSON.parse(fs.readFileSync(path.join(dir, 'capture.json'), 'utf8'));
+    return owned() && request.generation === ownerGeneration ? request : null;
+  } catch { return null; }
 }
 function submit(args) {
   const request = capture();
@@ -214,12 +242,15 @@ function submit(args) {
   catch (error) { throw new Error(error.message + '\n\n고쳐서 다시 제출하세요. 출력 구조:\n' + request.schema); }
   const target = path.join(dir, 'mcp-output.json');
   const pending = target + '.' + process.pid + '.tmp';
+  if (!owned() || capture()?.requestId !== request.requestId) throw new Error('Orbit 터미널이 종료되었습니다');
   fs.writeFileSync(pending, JSON.stringify({ requestId: request.requestId, output: JSON.stringify(result) }));
+  if (!owned() || capture()?.requestId !== request.requestId) { fs.rmSync(pending, { force: true }); throw new Error('Orbit 터미널이 종료되었습니다'); }
   fs.renameSync(pending, target);
 }
 async function handle(message) {
   const { id, method, params } = message;
   if (id === undefined || id === null) return;
+  if (!owned()) process.exit(0);
   if (method === 'initialize') return send({ jsonrpc: '2.0', id, result: { protocolVersion: (params && params.protocolVersion) || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'orbit', version: '1.0.0' } } });
   if (method === 'ping') return send({ jsonrpc: '2.0', id, result: {} });
   if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: [{
@@ -232,6 +263,7 @@ async function handle(message) {
     if (params && messageTools.some(tool => tool.name === params.name)) {
       try {
         const result = params.name === 'list_peers' ? messages.peers(dir) : params.name === 'send_message' ? messages.send(dir, params.arguments) : await messages.receive(dir, params.arguments);
+        if (!owned()) process.exit(0);
         return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(result) }] } });
       } catch (error) { return send({ jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: error.message }] } }); }
     }
@@ -253,6 +285,8 @@ process.stdin.on('data', chunk => {
     try { handle(JSON.parse(line)).catch(() => {}); } catch {}
   }
 });
+process.stdin.on('end', () => process.exit(0));
+process.stdin.on('close', () => process.exit(0));
 `
 
 export function shellQuote(value: string, platform = process.platform): string {
@@ -565,7 +599,7 @@ export function prepareTerminalIntegration(dir: string, kind: TerminalKind, cwd:
   writeFileSync(mcp, mcpServer)
   const messages = path.join(dir, 'messages.cjs')
   writeFileSync(messages, messageRuntime)
-  const server = { command: process.execPath, args: [slash(mcp), slash(dir)], env: { ELECTRON_RUN_AS_NODE: '1' } }
+  const server = { command: process.execPath, args: [slash(mcp), slash(dir), generation], env: { ELECTRON_RUN_AS_NODE: '1' } }
   const claudeMcp = path.join(dir, 'claude-mcp.json')
   writeFileSync(claudeMcp, JSON.stringify({ mcpServers: { [MCP_SERVER_NAME]: { type: 'stdio', ...server } } }))
   // Codex -c 값은 TOML이다. JSON 문자열·배열은 TOML 기본 문자열·배열로도 읽힌다.
@@ -609,11 +643,36 @@ export function prepareTerminalIntegration(dir: string, kind: TerminalKind, cwd:
   }
 }
 
-export function freezeTerminalIntegration(dir: string): void {
+export function freezeTerminalIntegration(dir: string): string | undefined {
   const file = path.join(dir, 'state.json')
   if (!existsSync(file)) return
   const state = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
   writeFileSync(file, JSON.stringify({ ...state, frozen: true }))
+  return typeof state.generation === 'string' ? state.generation : undefined
+}
+
+/** Wait for helpers admitted under this tab generation, including outside CLI parents. */
+export async function awaitTerminalHelpers(dir: string, generation: string | undefined, timeoutMs = 5000): Promise<void> {
+  const registry = path.join(dir, 'mcp-helpers')
+  const deadline = Date.now() + timeoutMs
+  const observed = new Set<number>()
+  for (;;) {
+    const names = existsSync(registry) ? readdirSync(registry).filter(name => !generation || name.startsWith(`${generation}.`)) : []
+    for (const name of names) {
+      const pid = Number(name.split('.')[1])
+      if (Number.isSafeInteger(pid) && pid > 0) {
+        try { process.kill(pid, 0); observed.add(pid) }
+        catch { rmSync(path.join(registry, name), { force: true }) }
+      } else rmSync(path.join(registry, name), { force: true })
+    }
+    for (const pid of observed) {
+      try { process.kill(pid, 0) }
+      catch { observed.delete(pid) }
+    }
+    if (!observed.size && (!existsSync(registry) || !readdirSync(registry).some(name => !generation || name.startsWith(`${generation}.`)))) return
+    if (Date.now() >= deadline) throw new Error(`Orbit MCP 도우미 종료 시간 초과: ${observed.size || names.length}개`)
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
 }
 
 export function readCliLaunch(dir: string): CliLaunch | undefined {

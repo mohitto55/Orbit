@@ -24,6 +24,18 @@ it('[TE-F01-AC8] 수동 CLI 실행 인자와 Claude SessionStart의 ID만 기록
   expect(readCliLaunch(dir)).toBeUndefined()
 })
 
+it('an old MCP configuration cannot attach to a reopened terminal generation', async () => {
+  const dir = await tempDir('orbit-mcp-generation-')
+  const first = prepareTerminalIntegration(dir, 'codex', dir)
+  const old = JSON.parse(await fs.readFile(first.claudeMcp, 'utf8')) as { mcpServers: { orbit: { args: string[] } } }
+  freezeTerminalIntegration(dir)
+  const next = prepareTerminalIntegration(dir, 'codex', dir)
+  expect(next.env.ORBIT_TERMINAL_GENERATION).not.toBe(first.env.ORBIT_TERMINAL_GENERATION)
+  const input = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }) + '\n'
+  const late = execFileSync(process.execPath, old.mcpServers.orbit.args, { input, encoding: 'utf8', timeout: 3000 })
+  expect(late).toBe('')
+})
+
 it('재개 명령은 사용자 실행 옵션을 보존하되 프롬프트·이전 ID·중복 옵션을 다시 전달하지 않는다', () => {
   expect(resumeOptions(['resume', 'old-id', '--yolo', '--profile', 'work', 'a prompt [', '--model=gpt-test'])).toEqual(['--yolo', '--profile', 'work', '--model=gpt-test'])
   expect(resumeOptions(['--yolo', '--model', 'old-model'], 'codex --yolo --model new-model resume id')).toEqual([])
@@ -71,7 +83,8 @@ it('그래프 출력 구조는 orbit MCP 서버의 submit_output으로 받고, �
   const config = JSON.parse(await fs.readFile(integration.claudeMcp, 'utf8'))
   const server = config.mcpServers[MCP_SERVER_NAME]
   expect(JSON.parse(await fs.readFile(integration.claudeSettings, 'utf8')).permissions.allow).toEqual(['submit_output', 'list_peers', 'send_message', 'receive_messages'].map((tool) => `mcp__${MCP_SERVER_NAME}__${tool}`))
-  expect(integration.codexMcp).toMatch(/^mcp_servers\.orbit=\{command=".+",args=\[".+mcp\.cjs",".+"\],env=\{ELECTRON_RUN_AS_NODE="1"\}\}$/)
+  expect(integration.codexMcp).toMatch(/^mcp_servers\.orbit=\{command=".+",args=\[".+mcp\.cjs",".+","[a-f0-9-]{36}"\],env=\{ELECTRON_RUN_AS_NODE="1"\}\}$/)
+  expect(server.args[2]).toBe(integration.env.ORBIT_TERMINAL_GENERATION)
   const schema = JSON.stringify({ type: 'object', properties: { title: { type: 'string', description: '' }, count: { type: 'number', description: '' } }, required: ['title', 'count'], additionalProperties: false })
   const call = (id: number, result: unknown) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: MCP_SUBMIT_TOOL, arguments: { result } } })
   const rpc = (messages: object[]) => execFileSync(process.execPath, server.args, { env: { ...process.env, ...server.env }, input: messages.map((m) => JSON.stringify(m)).join('\n') + '\n', encoding: 'utf8' })

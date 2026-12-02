@@ -6,7 +6,7 @@ import type { Ctx } from '../core/workspace'
 
 interface WindowDeps extends Omit<ApiDeps, 'send' | 'onProjectOpened'> {
   send: (windowId: number, channel: string, payload: unknown) => void
-  watch: (ctx: Ctx, changed: () => void) => () => void
+  watch: (ctx: Ctx, changed: () => void) => () => Promise<void>
 }
 
 /** 같은 프로젝트의 창들은 한 실행기를 공유한다. 마지막 창이 닫힐 때만 종료한다. */
@@ -14,17 +14,44 @@ export class ProjectWindows {
   private windows = new Map<number, ReturnType<ProjectWindows['runtime']> | null>()
   private projects = new Map<string, ReturnType<ProjectWindows['runtime']>>()
   private queue: Promise<unknown> = Promise.resolve()
+  private closings = new Set<Promise<void>>()
+  private closeFailures: unknown[] = []
   private stopped = false
+  private shutdownPromise: Promise<void> | null = null
   private empty: ReturnType<ProjectWindows['runtime']>
   constructor(private deps: WindowDeps) { this.empty = this.runtime() }
 
+  private trackCleanup(work: Promise<void>): Promise<void> {
+    this.closings.add(work)
+    void work.then(() => { this.closings.delete(work) }, (error: unknown) => { this.closings.delete(work); this.closeFailures.push(error) })
+    return work
+  }
+
   private runtime() {
-    let unwatch: (() => void) | undefined
+    let unwatch: (() => Promise<void>) | undefined
+    let closePromise: Promise<void> | null = null
     const members = new Set<number>()
     const send = (channel: string, payload: unknown) => { for (const id of members) this.deps.send(id, channel, payload) }
-    const api = createApi({ ...this.deps, send, onProjectOpened: (ctx) => { unwatch?.(); unwatch = this.deps.watch(ctx, () => send('files-changed', null)) } })
+    const api = createApi({ ...this.deps, send, onProjectOpened: (ctx) => {
+      if (unwatch) void this.trackCleanup(Promise.resolve().then(unwatch)).catch((error: unknown) => console.error('Orbit 파일 감시 종료 실패:', error))
+      unwatch = this.deps.watch(ctx, () => send('files-changed', null))
+    } })
     const ai = createAiCheckApi({ send, getCtx: async () => api.currentProject(), accounts: this.deps.accounts })
-    return { api, methods: { ...api, ...ai }, members, send, close: () => { unwatch?.(); return api.killAllTerminals() } }
+    const { dispose: disposeAi, ...aiMethods } = ai
+    return { api, methods: { ...api, ...aiMethods }, members, send, close: () => {
+      if (!closePromise) {
+        try {
+          const work = [Promise.resolve().then(() => unwatch?.()), Promise.resolve().then(() => api.killAllTerminals()), Promise.resolve().then(() => disposeAi())]
+          closePromise = Promise.allSettled(work).then((results) => {
+            const failures = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+            if (failures.length) throw new AggregateError(failures.map((result) => result.reason), '프로젝트 정리 실패')
+          })
+          this.trackCleanup(closePromise)
+        }
+        catch (error) { closePromise = Promise.reject(error) }
+      }
+      return closePromise
+    } }
   }
 
   get methods(): string[] { return Object.keys(this.empty.methods) }
@@ -88,13 +115,20 @@ export class ProjectWindows {
     })
   }
 
-  shutdown(): void {
-    if (this.stopped) return
+  shutdown(): Promise<void> {
+    if (this.shutdownPromise) return this.shutdownPromise
     this.stopped = true
-    for (const runtime of [this.empty, ...this.projects.values()]) {
-      try { void runtime.close()?.catch((error: unknown) => console.error('Orbit 종료 정리 실패:', error)) }
-      catch (error) { console.error('Orbit 종료 정리 실패:', error) }
-    }
-    this.projects.clear()
+    // Begin closing now so in-flight account checks and terminal restores see
+    // their runtime's shutdown gate. The serial queue then drains project opens.
+    const closing = [...new Set([this.empty, ...this.projects.values()])].map((runtime) => runtime.close())
+    this.shutdownPromise = (async () => {
+      await this.queue
+      const results = await Promise.allSettled([...closing, ...[...new Set(this.projects.values())].map((runtime) => runtime.close()), ...this.closings])
+      this.projects.clear()
+      this.windows.clear()
+      const failures = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+      if (failures.length || this.closeFailures.length) throw new AggregateError([...this.closeFailures, ...failures.map((result) => result.reason)], 'Orbit 종료 정리 실패')
+    })()
+    return this.shutdownPromise
   }
 }

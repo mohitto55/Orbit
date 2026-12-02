@@ -1,5 +1,6 @@
 import type { IPty } from 'node-pty'
 import { randomUUID } from 'crypto'
+import { execFile } from 'child_process'
 import type { ProjectSettings } from './workspace'
 import type { AgentOptions } from './agentModel'
 
@@ -122,6 +123,9 @@ export function choiceOpen(output: string): boolean {
 }
 
 interface Term {
+  exited: Promise<void>
+  exitedFlag: boolean
+  notifyExit: () => void
   submitTimer?: NodeJS.Timeout
   pty: IPty
   info: TerminalInfo
@@ -141,6 +145,7 @@ interface Term {
 
 export class TerminalManager {
   private terms = new Map<string, Term>()
+  private closing = new Map<string, Promise<void>>()
 
   constructor(
     private spawn: Spawn,
@@ -162,7 +167,9 @@ export class TerminalManager {
     for (const key of options.unsetEnv ?? []) delete env[key]
     const pty = this.spawn(file, args, { name: 'xterm-256color', cols, rows, cwd, env: { ...env, ...options.env } })
     const info: TerminalInfo = { id, kind, title, pid: pty.pid, ...(sessionId ? { sessionId } : {}) }
-    const entry: Term = { pty, info, output: options.output ?? '', sequence: options.sequence ?? 0, lastData: this.now(), sawData: false, ready: false, signals: !!options.signals }
+    let notifyExit = () => {}
+    const exited = new Promise<void>((resolve) => { notifyExit = resolve })
+    const entry: Term = { pty, info, exited, exitedFlag: false, notifyExit, output: options.output ?? '', sequence: options.sequence ?? 0, lastData: this.now(), sawData: false, ready: false, signals: !!options.signals }
     this.terms.set(id, entry)
     pty.onData((d) => {
       if (this.terms.get(id) !== entry) return
@@ -173,6 +180,8 @@ export class TerminalManager {
       if (entry.scan !== undefined) this.scanOutput(id, entry, d)
     })
     pty.onExit(({ exitCode }) => {
+      entry.exitedFlag = true
+      entry.notifyExit()
       if (this.terms.get(id) !== entry) return
       clearTimeout(entry.submitTimer)
       this.terms.delete(id)
@@ -272,20 +281,44 @@ export class TerminalManager {
     if (cols > 0 && rows > 0) this.terms.get(id)?.pty.resize(cols, rows)
   }
 
-  kill(id: string): void {
+  kill(id: string): Promise<void> {
+    const alreadyClosing = this.closing.get(id)
+    if (alreadyClosing) return alreadyClosing
     const t = this.terms.get(id)
-    if (!t) return
+    if (!t) return Promise.resolve()
     clearTimeout(t.submitTimer)
     this.terms.delete(id)
-    t.pty.kill()
+    // On Windows the shell owns CLI/MCP descendants. Start the tree stop while
+    // its PID is still live; node-pty's ConPTY kill itself is deferred.
+    const tree = process.platform === 'win32' && t.info.pid > 4 && !t.exitedFlag
+      ? new Promise<void>((resolve, reject) => {
+        execFile('taskkill', ['/pid', String(t.info.pid), '/T', '/F'], { windowsHide: true, timeout: 5000 }, (error) => {
+          if (error && !('code' in error && error.code === 128)) reject(error)
+          else resolve()
+        })
+      })
+      : Promise.resolve()
+    try { t.pty.kill() } catch (error) { void tree.catch(() => {}); return Promise.reject(error) }
+    const work = (async () => {
+      await tree
+      let timer: NodeJS.Timeout | undefined
+      try {
+        await Promise.race([t.exited, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`터미널 종료 시간이 초과됐습니다: ${id}`)), 5000) })])
+      } finally { clearTimeout(timer) }
+    })().finally(() => this.closing.delete(id))
+    this.closing.set(id, work)
+    void work.catch(() => {})
+    return work
   }
 
-  killAll(): void {
+  async killAll(): Promise<void> {
     const errors: string[] = []
-    for (const id of [...this.terms.keys()]) {
-      try { this.kill(id) } catch (error) { errors.push(`${id}: ${String(error)}`) }
-    }
-    if (errors.length) this.events.onError?.(`터미널 종료 실패: ${errors.join('\n')}`)
+    const ids = [...this.terms.keys()]
+    const pending = [...this.closing.values()]
+    await Promise.all([...pending, ...ids.map((id) => this.kill(id))].map(async (work) => {
+      try { await work } catch (error) { errors.push(String(error)) }
+    }))
+    if (errors.length) { this.events.onError?.(`터미널 종료 실패: ${errors.join('\n')}`); throw new Error(errors.join('\n')) }
   }
 
   list(): TerminalInfo[] {

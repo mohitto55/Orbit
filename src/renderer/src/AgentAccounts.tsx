@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useAccounts } from './AccountStatus'
 import { api } from './api'
 import { RunDrawer } from './Automation'
-import { AGENT_LABELS, AGENT_PROVIDERS, accountBlock, type AccountView, type AgentAccountInput, type AgentProvider } from '../../core/agentAccounts'
+import { AGENT_LABELS, AGENT_PROVIDERS, accountBlock, freshQuotaWindows, type AccountView, type AgentAccountInput, type AgentProvider } from '../../core/agentAccounts'
 import { Empty, errorToast, toast } from './ui'
 
 function AccountEditor({ account, onClose }: { account?: AccountView; onClose: () => void }) {
@@ -24,7 +24,7 @@ function AccountEditor({ account, onClose }: { account?: AccountView; onClose: (
     <div className="field"><label htmlFor="account-home">CLI 설정 폴더</label><input id="account-home" value={configDir} disabled={!!account || busy} onChange={(e) => setConfigDir(e.target.value)} placeholder="비워 두면 별도 로그인 폴더를 만듭니다" /><span className="small muted">이미 사용 중인 계정은 그 CLI 설정 폴더를 지정하세요. 새 계정은 등록 후 ‘로그인 / 터미널 열기’에서 로그인합니다.</span></div>
     <div className="field"><label htmlFor="account-minimum">이 잔여량 이하이면 새 실행 보류 (%)</label><input id="account-minimum" type="number" min={0} max={99} value={minimum} disabled={busy} onChange={(e) => setMinimum(e.target.value)} /><span className="small muted">0은 한도를 모두 썼을 때 보류합니다. 이미 실행 중인 작업은 계속 진행합니다.</span></div>
     <label className="run-terminal"><input type="checkbox" checked={blockUnknown} disabled={busy} onChange={(e) => setBlockUnknown(e.target.checked)} />최신 사용량이 미확인이면 실행 보류</label>
-    <label className="run-terminal"><input type="checkbox" checked={enabled} disabled={busy} onChange={(e) => setEnabled(e.target.checked)} />자동화에서 이 계정 사용</label>
+    <label className="run-terminal"><input type="checkbox" checked={enabled} disabled={busy} onChange={(e) => setEnabled(e.target.checked)} />이 계정으로 새 작업 시작 허용</label>
     {error && <p role="alert">{error}</p>}
     <footer className="row between"><button disabled={busy} onClick={onClose}>취소</button><button className="primary" disabled={busy || !label.trim()} onClick={() => void save()}>{busy ? '저장 중…' : '계정 저장'}</button></footer>
   </RunDrawer>
@@ -45,20 +45,21 @@ export function AgentAccounts({ onTerminal }: { onTerminal: (id: string) => void
   }
   return <section className="account-list" aria-label="계정과 쿼터">
     <div className="row between"><p className="small muted">이 컴퓨터의 계정 설정 · 그래프와 예약에서 사용할 계정을 각각 선택할 수 있습니다.</p><button className="primary" onClick={() => setEditing('new')}>계정 등록</button></div>
-    <p className="small muted">Claude·Codex 사용량을 1분마다 자동으로 조회합니다. 계정 전환은 새 터미널·새 작업에 즉시 적용됩니다. 실행 중인 작업과 계정을 지정해 저장한 예약은 기존 계정을 유지합니다.</p>
+    <p className="small muted">Claude·Codex 사용량을 1분마다 자동으로 조회합니다. 선택은 새 터미널·새 작업에 적용됩니다. 기존 대화와 계정을 지정해 저장한 예약은 기존 계정을 유지합니다. 로그인 / 터미널 열기는 사용량이 부족하거나 사용 중지한 계정에도 사용할 수 있습니다.</p>
     {error && <p role="alert">{error}</p>}
     {loading ? <Empty>계정을 불러오는 중…</Empty> : <div className="schedule-cards">{rows.map((row) => {
-      const observation = row.observation, block = accountBlock(row, observation), quotaAt = observation?.quotaCheckedAt ?? observation?.checkedAt
-      const fresh = quotaAt && Date.now() - Date.parse(quotaAt) < 15 * 60_000 && Date.parse(quotaAt) <= Date.now() + 60_000
+      const observation = row.observation, block = accountBlock(row, observation)
+      const currentWindows = new Set(freshQuotaWindows(observation).map((window) => window.id))
       return <article className="schedule-card account-card" key={row.id} aria-label={row.label}>
         <div className="row between"><h3>{row.label}</h3><span className="small muted">{AGENT_LABELS[row.provider]}{row.selected ? ' · 현재 선택' : ''}</span></div>
         <p>{observation?.email ?? (observation?.loggedIn === true ? '로그인됨' : observation?.loggedIn === false ? '로그인 필요' : '로그인 상태 미확인')}{observation?.plan ? ` · ${observation.plan}` : ''}</p>
         <p className="small muted account-path">{row.configDir}</p>
         {observation?.windows.length ? observation.windows.map((window) => {
-          const current = fresh && (!window.resetsAt || Date.parse(window.resetsAt) > Date.now())
+          const current = currentWindows.has(window.id)
           const remaining = Math.max(0, 100 - window.usedPercent)
           return <div className="account-quota" key={window.id}><div className="row between"><span>{window.label}</span><b>{current ? `잔여 ${remaining.toFixed(0)}%` : '현재 잔여량 미확인'}</b></div>{current && <progress aria-label={`${row.label} ${window.label} 잔여량`} value={remaining} max={100} className={remaining <= row.minimumRemainingPercent ? 'quota-low' : ''} />}<div className="small muted">{window.resetsAt ? `초기화: ${new Date(window.resetsAt).toLocaleString()}` : '초기화 시각 미제공'}{!current ? ` · 마지막 확인 당시 ${remaining.toFixed(0)}%` : ''}</div></div>
         }) : <p className="small muted">사용량 미확인</p>}
+        {!!observation?.windows.length && !currentWindows.size && <p className="small muted">현재 사용량 확인 필요 · 마지막 확인 당시 수치는 참고용입니다</p>}
         {observation?.message && <p className="small muted">{observation.message}</p>}
         {observation?.retryAt && <p className="small muted">다시 확인: {new Date(observation.retryAt).toLocaleString()}</p>}
         {block && <p className="small run-status waiting">{block.message}</p>}

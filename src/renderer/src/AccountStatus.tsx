@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { api, on } from './api'
-import { AGENT_LABELS, AGENT_PROVIDERS, defaultAccountId, type AccountView } from '../../core/agentAccounts'
+import { AGENT_LABELS, AGENT_PROVIDERS, defaultAccountId, freshQuotaWindows, type AccountView } from '../../core/agentAccounts'
 import { errorToast } from './ui'
 
 const AccountsContext = createContext<{ rows: AccountView[]; loading: boolean; busy: boolean; error: string; refresh: (force?: boolean) => Promise<void> }>({ rows: [], loading: true, busy: false, error: '', refresh: async () => {} })
@@ -33,9 +33,7 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
 }
 
 export function remainingQuota(row?: AccountView): string {
-  const observation = row?.observation, checked = Date.parse(observation?.quotaCheckedAt ?? '')
-  if (!observation || Date.now() - checked > 15 * 60_000 || !Number.isFinite(checked) || checked > Date.now() + 60_000) return '사용량 미확인'
-  const windows = observation.windows.filter((item) => !item.resetsAt || Date.parse(item.resetsAt) > Date.now())
+  const windows = freshQuotaWindows(row?.observation)
   return windows.length ? windows.map((item) => `${item.label} 잔여 ${Math.max(0, 100 - item.usedPercent).toFixed(0)}%`).join(' · ') : '사용량 미확인'
 }
 
@@ -48,7 +46,7 @@ export function AccountStatus({ onManage }: { onManage: () => void }) {
       return <div key={provider}><label htmlFor={`active-account-${provider}`}>{AGENT_LABELS[provider]}</label><select id={`active-account-${provider}`} aria-label={`${AGENT_LABELS[provider]} 현재 계정`} value={selected?.id ?? defaultAccountId(provider)} onChange={(e) => void api.selectAgentAccount(provider, e.target.value).catch(errorToast)}>
         {!rows.length && <option value={defaultAccountId(provider)}>기본 계정</option>}
         {rows.filter((row) => row.provider === provider).map((row) => <option key={row.id} value={row.id} disabled={!row.enabled}>{row.observation?.email ?? row.label}</option>)}
-      </select><small title={selected?.observation?.message}>{remainingQuota(selected)}</small></div>
+      </select><small title={selected?.observation?.message}>{selected?.enabled === false ? '새 작업 사용 중지 · ' : ''}{remainingQuota(selected)}</small></div>
     })}
     <small className="muted">전환은 새 작업부터 적용 · 1분마다 갱신</small>
     {error && <small role="alert">{error}</small>}

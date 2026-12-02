@@ -1,6 +1,6 @@
 import spawn from 'cross-spawn'
-import { execFile, type ChildProcess } from 'child_process'
 import { createInterface } from 'readline'
+import { stopOwnedChild } from './ownedChild'
 import { accountEnvironment, type AccountObservation, type AgentAccount, type QuotaWindow } from '../core/agentAccounts'
 import { queryClaudeUsage, UsageQueryError, type UsageFetch } from './claudeUsage'
 
@@ -47,18 +47,14 @@ export function parseClaudeAccount(value: unknown, checkedAt = new Date().toISOS
   return { checkedAt, loggedIn: typeof data.loggedIn === 'boolean' ? data.loggedIn : null, email: shortText(data.email), plan: shortText(data.subscriptionType), authMethod: shortText(data.authMethod), windows: [], message: '이 인증 방식에서 조회 가능한 사용량이 없습니다' }
 }
 
-function terminate(child: ChildProcess): void {
-  child.stdin?.end()
-  if (child.exitCode !== null || !child.pid) return
-  if (process.platform === 'win32') execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {})
-  else child.kill('SIGTERM')
-}
-
 export interface AccountProbeCommand { file: string; args: string[] }
 /** CLI로 로그인 상태를 읽고 제공자의 사용량을 조회한다. 모델 응답은 생성하지 않는다. */
-export async function probeAgentAccount(account: AgentAccount, command?: AccountProbeCommand, fetcher: UsageFetch = fetch): Promise<AccountObservation> {
+export async function probeAgentAccount(account: AgentAccount, command?: AccountProbeCommand, fetcher: UsageFetch = fetch, signal?: AbortSignal): Promise<AccountObservation> {
+  signal?.throwIfAborted()
   const invocation = command ?? { file: account.provider, args: account.provider === 'codex' ? ['app-server', '--listen', 'stdio://'] : ['auth', 'status', '--json'] }
   const child = spawn(invocation.file, invocation.args, { env: accountEnvironment(account, process.env), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+  const abort = () => { void stopOwnedChild(child).catch(() => {}) }
+  signal?.addEventListener('abort', abort, { once: true })
   // 일부 CLI는 종료 중 stderr를 쓰므로 항상 소비하되 계정 응답·토큰을 로그에 남기지 않는다.
   child.stderr?.resume()
   const checkedAt = new Date().toISOString()
@@ -66,27 +62,28 @@ export async function probeAgentAccount(account: AgentAccount, command?: Account
     try {
       const raw = await new Promise<string>((resolve, reject) => {
         let data = ''
-        const timer = setTimeout(() => { terminate(child); reject(new Error('Claude 계정 조회 시간이 초과됐습니다')) }, 15_000)
-        child.stdout?.on('data', (chunk: Buffer) => { data += chunk.toString('utf8'); if (data.length > 128_000) { terminate(child); reject(new Error('CLI 응답이 너무 큽니다')) } })
+        const timer = setTimeout(() => { abort(); reject(new Error('Claude 계정 조회 시간이 초과됐습니다')) }, 15_000)
+        child.stdout?.on('data', (chunk: Buffer) => { data += chunk.toString('utf8'); if (data.length > 128_000) { abort(); reject(new Error('CLI 응답이 너무 큽니다')) } })
         child.once('error', () => { clearTimeout(timer); reject(new Error('Claude CLI를 실행할 수 없습니다')) })
         child.once('close', () => { clearTimeout(timer); resolve(data) })
       })
       let observation: AccountObservation
       try { observation = parseClaudeAccount(JSON.parse(raw), checkedAt) } catch { throw new Error('Claude 로그인 상태를 읽을 수 없습니다. CLI 버전을 확인하세요') }
       if (observation.loggedIn && observation.authMethod !== 'api_key') {
-        try { observation.windows = await queryClaudeUsage(account, fetcher); observation.quotaCheckedAt = new Date().toISOString(); observation.message = observation.windows.length ? undefined : '이 계정에서 조회 가능한 사용량이 없습니다' }
+        try { observation.windows = await queryClaudeUsage(account, fetcher, signal); observation.quotaCheckedAt = new Date().toISOString(); observation.message = observation.windows.length ? undefined : '이 계정에서 조회 가능한 사용량이 없습니다' }
         catch (error) { observation.message = error instanceof UsageQueryError ? error.message : 'Claude 사용량을 조회할 수 없습니다'; if (error instanceof UsageQueryError) observation.retryAt = error.retryAt }
       }
+      signal?.throwIfAborted()
       return observation
-    } finally { terminate(child) }
+    } finally { signal?.removeEventListener('abort', abort); await stopOwnedChild(child) }
   }
   const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>()
   let sequence = 0, stopped = false
   const fail = (message: string) => { stopped = true; for (const item of pending.values()) item.reject(new Error(message)); pending.clear() }
-  const timer = setTimeout(() => { fail('Codex 계정 조회 시간이 초과됐습니다'); terminate(child) }, 20_000)
+  const timer = setTimeout(() => { fail('Codex 계정 조회 시간이 초과됐습니다'); abort() }, 20_000)
   const lines = createInterface({ input: child.stdout! })
   lines.on('line', (line) => {
-    if (line.length > 2_000_000) { fail('CLI 응답이 너무 큽니다'); terminate(child); return }
+    if (line.length > 2_000_000) { fail('CLI 응답이 너무 큽니다'); abort(); return }
     let response: Record<string, unknown>
     try { response = object(JSON.parse(line)) } catch { return }
     if (typeof response.id !== 'number' || !pending.has(response.id)) return
@@ -110,6 +107,7 @@ export async function probeAgentAccount(account: AgentAccount, command?: Account
     if (object(object(info).account).type === 'chatgpt') {
       try { limits = await request('account/rateLimits/read', {}) } catch { /* 인증 정보는 표시하되 사용량은 미조회로 남긴다. */ }
     }
+    signal?.throwIfAborted()
     return parseCodexAccount(info, limits, checkedAt)
-  } finally { clearTimeout(timer); lines.close(); terminate(child) }
+  } finally { clearTimeout(timer); lines.close(); signal?.removeEventListener('abort', abort); await stopOwnedChild(child) }
 }

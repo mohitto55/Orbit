@@ -1,4 +1,4 @@
-import { execFile, spawn, type ChildProcess } from 'child_process'
+import { spawn, type ChildProcess } from 'child_process'
 import { promises as fs } from 'fs'
 import path from 'path'
 import os from 'os'
@@ -31,6 +31,7 @@ import { PipelineHistory, prepareExecutions, type PipelineRunRequest, type RunFi
 import { PipelineScheduler, type ScheduleTrigger } from '../core/pipelineScheduler'
 import type { ScheduleInput } from '../core/automationSchedule'
 import { AgentAccountStore } from './agentAccountStore'
+import { stopOwnedChild } from './ownedChild'
 import { importDocumentImages, type DocumentImageInput } from './documentImages'
 import { SKILL_LOCATIONS } from '../core/skillLocations'
 import { AGENT_PROVIDERS, defaultAccountId, type AccountObservation, type AgentAccount, type AgentAccountInput, type AgentProvider } from '../core/agentAccounts'
@@ -55,6 +56,8 @@ export function createApi(deps: ApiDeps) {
   let loadingTerminals: Promise<TerminalWorkspace> | null = null
   let recovery: AbortController | null = null
   let shuttingDown = false
+  let shutdownPromise: Promise<void> | null = null
+  let closingTerminals: Promise<void> | null = null
   let history: PipelineHistory | null = null
   let scheduler: PipelineScheduler | null = null
   let projectRevision = 0
@@ -84,8 +87,8 @@ export function createApi(deps: ApiDeps) {
         onCommandDone: (id, code, output) => pipes.commandDone(id, code, output)
       }, { quotaDir: accounts.quotaDir, identify: (kind, home) => accounts.identify(kind, home) })
       terminals = workspace
-      try { await workspace.restore(settings) } catch (e) { workspace.suspend(false); throw e }
-      if (ctx !== c) { workspace.suspend(); throw new Error('프로젝트가 변경되었습니다') }
+      try { await workspace.restore(settings) } catch (e) { await workspace.suspend(false); throw e }
+      if (ctx !== c || shuttingDown) { await workspace.suspend(); throw new Error('프로젝트가 변경되었습니다') }
       return workspace
     }).catch((e: unknown) => {
       if (ctx === c) { loadingTerminals = null; terminals = null }
@@ -97,13 +100,16 @@ export function createApi(deps: ApiDeps) {
   /** IN-F11: 터미널 작업 그래프를 실행한다. 노드가 끝나면 이어진 다음 노드를 연다. */
   const pipes = new PipelineRunner({
     createTerminal: async (kind, label, session, model, tabTitle, accountId) => {
-      const c = need()
-      const account = kind !== 'shell' ? await accounts.resolve(kind, accountId) : undefined
+      const c = need(), revision = projectRevision
+      const chosen = kind !== 'shell' ? await accounts.resolve(kind, accountId) : undefined
       const settings = await ws.readSettings(c)
       const workspace = await terms()
-      if (ctx !== c) throw new Error('프로젝트가 변경되었습니다')
       const title = (tabTitle || `${{ shell: '터미널', claude: 'Claude Code', codex: 'Codex' }[kind]} · ${label}`).slice(0, 100)
-      const { reused, ...info } = await workspace.open(kind, settings, { title, resume: session, model, ...(account ? { accountId: account.id, accountHome: account.builtin ? undefined : account.configDir } : {}) })
+      const open = (account?: AgentAccount) => {
+        if (ctx !== c || revision !== projectRevision || shuttingDown) throw new Error('프로젝트가 변경되었습니다')
+        return workspace.open(kind, settings, { title, resume: session, model, ...(account ? { accountId: account.id, accountHome: account.builtin ? undefined : account.configDir } : {}) })
+      }
+      const { reused, ...info } = chosen ? await accounts.launch(chosen.provider, chosen.id, open) : await open()
       deps.send('term-created', info)
       return { ...info, reused }
     },
@@ -134,16 +140,17 @@ export function createApi(deps: ApiDeps) {
   })
 
   /** 프로젝트를 바꾸거나 닫으면 터미널이 모두 꺼지므로 돌던 작업 그래프도 멈춘다. */
-  function stopTerminals() {
+  function stopTerminals(): Promise<void> {
     pipes.stopMany(pipes.list().map((r) => r.runId))
-    try { terminals?.suspend() }
-    finally { terminals = null; loadingTerminals = null }
+    const workspace = terminals
+    terminals = null
+    loadingTerminals = null
+    if (workspace) closingTerminals = workspace.suspend().finally(() => { closingTerminals = null })
+    return closingTerminals ?? Promise.resolve()
   }
 
-  function stopTests() {
-    if (!testProc?.pid) return
-    if (process.platform === 'win32') execFile('taskkill', ['/pid', String(testProc.pid), '/T', '/F'], { windowsHide: true }, () => {})
-    else testProc.kill('SIGTERM')
+  function stopTests(): Promise<void> {
+    return testProc ? stopOwnedChild(testProc) : Promise.resolve()
   }
 
   const need = (): ws.Ctx => {
@@ -172,7 +179,7 @@ export function createApi(deps: ApiDeps) {
     await scheduler?.flush()
     if (revision !== projectRevision || shuttingDown) throw new Error('프로젝트가 변경되었습니다')
     if (ctx?.projectDir !== c.projectDir) {
-      stopTerminals()
+      await stopTerminals()
       history?.finish()
       pipes.reset()
       const key = createHash('sha256').update(path.resolve(c.projectDir)).digest('hex')
@@ -335,17 +342,19 @@ export function createApi(deps: ApiDeps) {
     async currentProject() {
       return ctx ? { ...ctx, settings: await ws.readSettings(ctx), isGit: await ws.isGitRepo(ctx.projectDir) } : null
     },
-    closeProject() {
+    async closeProject() {
       projectRevision++
       recovery?.abort()
       // 다음 열기에서 진행 중인 저장까지 기다려 예약 회차가 덮어써지지 않게 한다.
       scheduler?.stop()
-      stopTerminals()
+      ctx = null
+      const results = await Promise.allSettled([Promise.resolve().then(stopTerminals), Promise.resolve().then(stopTests)])
       history?.finish()
       pipes.reset()
       history = null
-      ctx = null
-      return scheduler?.flush()
+      const flush = await Promise.allSettled([Promise.resolve().then(() => scheduler?.flush())])
+      const failures = [...results, ...flush].filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+      if (failures.length) throw new AggregateError(failures.map((result) => result.reason), '프로젝트 종료 정리 실패')
     },
     getSettings: () => ws.readSettings(need()),
     saveSettings: (s: ws.ProjectSettings) => ws.saveSettings(need(), s),
@@ -563,6 +572,7 @@ export function createApi(deps: ApiDeps) {
         let error: string | undefined
         try {
           await fs.rm(junit, { force: true })
+          if (ctx !== c || shuttingDown) throw new Error('프로젝트가 닫혔습니다')
           exitCode = await new Promise<number | null>((resolve) => {
             const proc = spawn(command, { cwd: c.projectDir, shell: true, env: process.env })
             testProc = proc
@@ -606,13 +616,15 @@ export function createApi(deps: ApiDeps) {
 
     // 연동: 내장 터미널 (IN-F09)
     async termCreate(kind: TerminalKind, cols?: number, rows?: number, accountId?: string) {
-      const c = need()
-      const account = kind !== 'shell' ? await accounts.resolve(kind, accountId) : undefined
-      if (account && !account.enabled) throw new Error('사용 중지된 계정입니다. 다른 계정을 선택하세요')
+      const c = need(), revision = projectRevision
+      const chosen = kind !== 'shell' ? await accounts.resolve(kind, accountId) : undefined
       const settings = await ws.readSettings(c)
       const manager = await terms()
-      if (ctx !== c) throw new Error('프로젝트가 변경되었습니다')
-      const info = manager.create(kind, settings, cols, rows, account ? { accountId: account.id, accountHome: account.builtin ? undefined : account.configDir } : {})
+      const create = (account?: AgentAccount) => {
+        if (ctx !== c || revision !== projectRevision || shuttingDown) throw new Error('프로젝트가 변경되었습니다')
+        return manager.create(kind, settings, cols, rows, account ? { accountId: account.id, accountHome: account.builtin ? undefined : account.configDir } : {})
+      }
+      const info = chosen ? await accounts.launch(chosen.provider, chosen.id, create) : create()
       deps.send('term-created', info)
       return info
     },
@@ -657,7 +669,7 @@ export function createApi(deps: ApiDeps) {
     },
     async termKill(id: string) {
       const workspace = await terms()
-      workspace.kill(id)
+      await workspace.kill(id)
       return workspace.layout()
     },
 
@@ -765,13 +777,22 @@ export function createApi(deps: ApiDeps) {
       if (node?.status === 'running' && node.termId) terminals?.markDone(node.termId)
       return pipes.markDone(runId, nodeId)
     },
-    killAllTerminals() {
+    killAllTerminals(): Promise<void> {
+      if (shutdownPromise) return shutdownPromise
       shuttingDown = true
       projectRevision++
       scheduler?.stop()
       recovery?.abort()
-      try { stopTerminals() } finally { history?.finish(); stopTests() }
-      return scheduler?.flush()
+      history?.finish()
+      shutdownPromise = Promise.allSettled([
+        Promise.resolve().then(stopTerminals),
+        Promise.resolve().then(stopTests),
+        Promise.resolve().then(() => scheduler?.flush())
+      ]).then((results) => {
+        const failures = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+        if (failures.length) throw new AggregateError(failures.map((result) => result.reason), '프로젝트 종료 정리 실패')
+      })
+      return shutdownPromise
     }
   }
 }
