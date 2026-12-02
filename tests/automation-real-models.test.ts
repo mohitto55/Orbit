@@ -25,8 +25,8 @@ it.skipIf(!project)('실제 모델로 Claude → Codex → Codex 이어서(구�
       if (data.includes('\x1b]10;?')) workspace.write(id, '\x1b]10;rgb:ffff/ffff/ffff\x1b\\')
       if (data.includes('\x1b]11;?')) workspace.write(id, '\x1b]11;rgb:0000/0000/0000\x1b\\')
     },
-    onChange(info) { stamp(`${info.id.slice(5, 13)} ${info.kind} activity=${info.activity}`) },
-    onAgentDone: (id) => { stamp(`${id.slice(5, 13)} agentDone`); runner.agentDone(id) },
+    onChange(info) { stamp(`${info.id.slice(5, 13)} ${info.kind} activity=${info.activity}`); queueMicrotask(() => runner.terminalChanged()) },
+    onAgentDone: (id, source, requestId) => { stamp(`${id.slice(5, 13)} agentDone`); runner.agentDone(id, false, source === 'mcp' ? requestId : undefined) },
     onAgentError: (id, error) => { stamp(`${id.slice(5, 13)} agentError ${error}`); runner.terminalFailed(id, error) },
     onAgentWaiting: (id, waiting) => { stamp(`${id.slice(5, 13)} waiting=${waiting}`); runner.agentWaiting(id, waiting) },
     onExit(id, code) { stamp(`${id.slice(5, 13)} exit ${code}`) }
@@ -34,10 +34,10 @@ it.skipIf(!project)('실제 모델로 Claude → Codex → Codex 이어서(구�
   const runner = new PipelineRunner({
     createTerminal: (k, label) => workspace.open(k, settings, { title: label }), hasTerminal: (id) => workspace.has(id), getTerminal: (id) => workspace.get(id),
     whenReady: (id, onChoice) => workspace.whenReady(id, onChoice), submit: (id, text) => { stamp(`${id.slice(5, 13)} submit`); workspace.submit(id, text) }, runCommand: (id, text) => workspace.runCommand(id, text),
-    beginOutputCapture: (id, text, schema, messages) => workspace.beginOutputCapture(id, text, schema, messages), readAgentOutput: (id) => workspace.readAgentOutput(id), endOutputCapture: (id) => workspace.endOutputCapture(id),
+    beginOutputCapture: (id, text, schema, messages) => workspace.beginOutputCapture(id, text, schema, messages), readAgentOutput: (id) => workspace.readAgentOutput(id), captureRequestId: (id) => workspace.captureRequestId(id), endOutputCapture: (id) => workspace.endOutputCapture(id),
     completeTasks: async () => {}, emit: (st) => stamp(`run ${st.status} ${Object.entries(st.nodes).map(([k, v]) => `${k}:${v.status}${v.message ? `(${v.message})` : ''}`).join(' ')}`)
   })
-  const rule = '도구나 파일을 쓰지 말고 바로 답하세요.'
+  const rule = '파일을 고치지 마세요. 결과는 요청에 적힌 Orbit MCP 완료 도구로 제출하세요.'
   const fields = [{ name: 'word', type: 'string' as const, description: '받은 단어를 그대로' }, { name: 'length', type: 'number' as const, description: '그 단어의 글자 수' }]
   const graph: Pipeline = { id: 'real', title: '실제 모델', file: '', nodes: [
     { id: 'a', name: 'Claude', kind: 'claude', terminal: 'new', text: `${rule} 영어 단어 "orbit"만 한 줄로 답하세요.` },

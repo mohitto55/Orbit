@@ -25,6 +25,7 @@ type Kind = 'claude' | 'codex'
 const texts = (value: unknown): string[] => typeof value === 'string' ? [value] : Array.isArray(value) ? value.flatMap(texts) : value && typeof value === 'object' ? Object.values(value).flatMap(texts) : []
 
 function fakeModel(log: { kind: Kind; tag: string; step: string }[], delays: { slow: number }) {
+  const submitted = new Set<string>()
   return createServer((request, response) => {
     let body = ''
     request.on('data', (chunk: Buffer) => { body += chunk.toString() })
@@ -37,13 +38,19 @@ function fakeModel(log: { kind: Kind; tag: string; step: string }[], delays: { s
       if (!parsed.tools?.length) return reply(kind, response, { text: 'title' })
       const all = texts(kind === 'claude' ? parsed.messages : parsed.input).join('\n')
       const tag = /NODE=(\w+)/.exec([...all.matchAll(/NODE=(\w+)/g)].at(-1)?.[0] ?? '')?.[1] ?? '?'
-      const last = kind === 'claude' ? JSON.stringify(parsed.messages?.at(-1) ?? '') : JSON.stringify(parsed.input?.at(-1) ?? '')
-      const afterTool = kind === 'claude' ? last.includes('tool_result') : last.includes('function_call_output')
-      const structured = /\[출력 형식\]/.test(texts(kind === 'claude' ? parsed.messages?.at(-1) : parsed.input?.at(-1)).join('\n')) || (!afterTool && /\[출력 형식\]/.test(all) && !all.includes('제출했습니다'))
+      const request_id = [...all.matchAll(/<!-- orbit-request:([a-f0-9-]{36}) -->/g)].at(-1)?.[1]
+      const current = request_id ? all.slice(0, all.lastIndexOf(`<!-- orbit-request:${request_id} -->`)) : all
+      const structured = current.lastIndexOf('[출력 형식]') > current.lastIndexOf('[Orbit 작업 완료]')
       const slow = all.includes('SLOW')
-      if (structured && !afterTool) { log.push({ kind, tag, step: 'submit' }); return reply(kind, response, { tool: { name: 'submit_output', args: { result: { node: tag, count: 3 } } } }) }
-      log.push({ kind, tag, step: afterTool ? 'final-after-tool' : 'final' })
-      reply(kind, response, { text: afterTool ? '' : `완료 ${tag}`, delay: slow ? delays.slow : 300 })
+      if (request_id && !submitted.has(request_id)) {
+        submitted.add(request_id)
+        log.push({ kind, tag, step: structured ? 'submit' : 'complete' })
+        return reply(kind, response, { tool: structured
+          ? { name: 'submit_output', args: { request_id, result: { node: tag, count: 3 } } }
+          : { name: 'complete_task', args: { request_id, output: `완료 ${tag}` } }, delay: slow ? delays.slow : 300 })
+      }
+      log.push({ kind, tag, step: request_id ? 'final-after-tool' : 'final' })
+      reply(kind, response, { text: request_id ? '' : `완료 ${tag}`, delay: slow ? delays.slow : 300 })
     })
   })
 }
@@ -113,7 +120,7 @@ const SCENARIOS: { name: string; graph: (kind: Kind) => Pipeline; check: (kind: 
     check: (_k, run) => expect(run.nodes.a.output).toBe('완료 a')
   },
   {
-    // Claude가 멈춰 Stop 훅이 오지 않는 경우(claude-code#29881)를 Stop 훅을 빼서 재현한다. 입력 대기 알림(약 60초)으로 완료해야 한다.
+    // Stop 훅이 없어도 MCP 제출만으로 그래프 작업이 완료된다.
     name: 'stop-missing',
     graph: (kind) => ({ id: 'g', title: 'g', file: '', nodes: [node('a', kind, 'Stop 없는 작업 NODE=a')], edges: [] }),
     check: (_k, run) => expect(run.nodes.a.output).toBe('완료 a')
@@ -164,8 +171,8 @@ it.skipIf(!process.env.ORBIT_AUTOMATION_SMOKE).each(cases)('실제 $kind에서 $
         setTimeout(() => { stamp(`${id.slice(5, 13)} user answers dialog`); workspace.write(id, '\x1b[B'); setTimeout(() => workspace.write(id, '\r'), 300) }, 5000)
       }
     },
-    onChange(info) { stamp(`${info.id.slice(5, 13)} activity=${info.activity}`) },
-    onAgentDone: (id) => { stamp(`${id.slice(5, 13)} agentDone`); runner.agentDone(id) },
+    onChange(info) { stamp(`${info.id.slice(5, 13)} activity=${info.activity}`); queueMicrotask(() => runner.terminalChanged()) },
+    onAgentDone: (id, source, requestId) => { stamp(`${id.slice(5, 13)} agentDone`); runner.agentDone(id, false, source === 'mcp' ? requestId : undefined) },
     onAgentError: (id, error) => { stamp(`${id.slice(5, 13)} agentError ${error}`); runner.terminalFailed(id, error) },
     onExit(id, code) { stamp(`${id.slice(5, 13)} exit ${code}`) }
   })
@@ -183,7 +190,7 @@ it.skipIf(!process.env.ORBIT_AUTOMATION_SMOKE).each(cases)('실제 $kind에서 $
       return info
     }, hasTerminal: (id) => workspace.has(id), getTerminal: (id) => workspace.get(id),
     whenReady: (id, onChoice) => workspace.whenReady(id, onChoice), submit: (id, text) => { stamp(`${id.slice(5, 13)} submit ${text.length}자`); workspace.submit(id, text) }, runCommand: (id, text) => workspace.runCommand(id, text),
-    beginOutputCapture: (id, text, schema, messages) => workspace.beginOutputCapture(id, text, schema, messages), readAgentOutput: (id) => workspace.readAgentOutput(id), endOutputCapture: (id) => workspace.endOutputCapture(id),
+    beginOutputCapture: (id, text, schema, messages) => workspace.beginOutputCapture(id, text, schema, messages), readAgentOutput: (id) => workspace.readAgentOutput(id), captureRequestId: (id) => workspace.captureRequestId(id), endOutputCapture: (id) => workspace.endOutputCapture(id),
     syncMessageRun: (id, scope) => workspace.syncMessageRun(id, scope), completeTasks: async () => {}, emit: (st) => stamp(`run ${st.status} ${Object.entries(st.nodes).map(([k, v]) => `${k}:${v.status}${v.message ? `(${v.message})` : ''}`).join(' ')}`)
   })
   try {

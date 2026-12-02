@@ -36,6 +36,15 @@ function runnerHarness(initial: TerminalInfo[] = [tab('codex')]) {
   return { tabs, createTerminal, submit, whenReady, setModel, runner, start }
 }
 
+function expectSubmitted(calls: unknown[][], index: number, terminalId: string, task: string) {
+  const call = calls[index]
+  expect(call?.[0]).toBe(terminalId)
+  expect(typeof call?.[1]).toBe('string')
+  const prompt = String(call?.[1])
+  expect(prompt.startsWith(`${task}\n\n[Orbit 작업 완료]`)).toBe(true)
+  expect(prompt).toContain('complete_task({request_id, output})')
+}
+
 describe('작업 그래프 터미널 입출력', () => {
   it('선택한 계정과 다른 터미널 입력은 실행하지 않고 같은 계정의 유휴 탭만 재사용한다', async () => {
     const wrong = { ...tab('codex'), accountId: 'personal' }, matching = { ...tab('codex'), id: 'work-tab', accountId: 'work' }
@@ -44,7 +53,8 @@ describe('작업 그래프 터미널 입출력', () => {
     expect(rejected.nodes.work.message).toContain('계정이 선택한 실행 계정과 다릅니다')
     expect(h.submit).not.toHaveBeenCalled()
     h.runner.start({ ...p, nodes: [node('work', 'codex', { text: '업무' })], edges: [] }, true, { terminalIds: [wrong.id, matching.id], allowNew: true, accountIds: { codex: 'work' } })
-    await vi.waitFor(() => expect(h.submit).toHaveBeenCalledWith(matching.id, '업무'))
+    await vi.waitFor(() => expect(h.submit).toHaveBeenCalledTimes(1))
+    expectSubmitted(h.submit.mock.calls, 0, matching.id, '업무')
     expect(h.createTerminal).not.toHaveBeenCalled()
   })
 
@@ -113,7 +123,8 @@ describe('작업 그래프 터미널 입출력', () => {
     expect(nodeInput(p, 'work')).toBe('첫 작업\n\n연결한 글')
     const run = h.start(p)
     expect(run.nodes.work).toMatchObject({ status: 'running', termId: tab(kind).id })
-    expect(h.submit.mock.calls).toEqual([[tab(kind).id, '첫 작업\n\n연결한 글']])
+    expect(h.submit).toHaveBeenCalledTimes(1)
+    expectSubmitted(h.submit.mock.calls, 0, tab(kind).id, '첫 작업\n\n연결한 글')
     expect(h.createTerminal).not.toHaveBeenCalled()
     expect(h.whenReady).not.toHaveBeenCalled()
     expect(h.runner.markDone(run.runId, 'work')?.status).toBe('done')
@@ -128,7 +139,7 @@ describe('작업 그래프 터미널 입출력', () => {
     h.runner.markDone(run.runId, 'first')
     await vi.waitFor(() => expect(h.runner.list()[0].nodes.middle.status).toBe('running'))
     h.runner.commandDone(h.runner.list()[0].nodes.middle.termId!, 0)
-    expect(h.submit).toHaveBeenLastCalledWith(firstTab, '마지막')
+    expectSubmitted(h.submit.mock.calls, h.submit.mock.calls.length - 1, firstTab, '마지막')
     expect(h.createTerminal).toHaveBeenCalledTimes(2) // Codex 하나 + 중간 셸 하나
     expect(h.whenReady).toHaveBeenCalledTimes(2)
     p.edges = [wire('start', 'first'), wire('start', 'last'), wire('first', 'last', A.terminal, A.terminal)]
@@ -173,9 +184,10 @@ describe('작업 그래프 터미널 입출력', () => {
       { id: 'after', text: '반환한 탭에서 작업', terminalInput: { nodeId: 'call/call/work' } }
     ])
     const h = runnerHarness(), run = h.start(p, env)
-    expect(h.submit.mock.calls).toEqual([[tab('codex').id, '함수 작업']])
+    expect(h.submit).toHaveBeenCalledTimes(1)
+    expectSubmitted(h.submit.mock.calls, 0, tab('codex').id, '함수 작업')
     h.runner.markDone(run.runId, 'call/call/work')
-    expect(h.submit).toHaveBeenLastCalledWith(tab('codex').id, '반환한 탭에서 작업')
+    expectSubmitted(h.submit.mock.calls, h.submit.mock.calls.length - 1, tab('codex').id, '반환한 탭에서 작업')
     expect(h.createTerminal).not.toHaveBeenCalled()
   })
 
@@ -194,7 +206,8 @@ describe('작업 그래프 터미널 입출력', () => {
     expect(flat.nodes.map((n) => n.terminalInput)).toEqual([{ tabId: tab('codex').id }, { nodeId: 'loop/0/a' }, { tabId: tab('codex').id }, { nodeId: 'loop/1/a' }])
     const h = runnerHarness(), run = h.start(p)
     for (const n of flat.nodes) h.runner.markDone(run.runId, n.id)
-    expect(h.submit.mock.calls).toEqual([[tab('codex').id, '작업\n\n첫째'], [tab('codex').id, '검토'], [tab('codex').id, '작업\n\n둘째'], [tab('codex').id, '검토']])
+    expect(h.submit).toHaveBeenCalledTimes(4)
+    for (const [index, task] of ['작업\n\n첫째', '검토', '작업\n\n둘째', '검토'].entries()) expectSubmitted(h.submit.mock.calls, index, tab('codex').id, task)
     expect(h.createTerminal).not.toHaveBeenCalled()
   })
 
@@ -230,7 +243,7 @@ describe('작업 그래프 터미널 입출력', () => {
     h.tabs.get(tab('codex').id)!.activity = 'working'
     h.runner.agentDone(tab('codex').id, true)
     expect(h.runner.list()[0].nodes.next).toMatchObject({ status: 'running', termId: tab('codex').id })
-    expect(h.submit).toHaveBeenLastCalledWith(tab('codex').id, '다음 작업')
+    expectSubmitted(h.submit.mock.calls, h.submit.mock.calls.length - 1, tab('codex').id, '다음 작업')
     expect(h.whenReady).not.toHaveBeenCalled()
     h.runner.stop(run.runId)
     // 중지는 완료 신호가 아니므로 실제 작업 중인 탭을 다른 실행이 가져가면 안 된다.

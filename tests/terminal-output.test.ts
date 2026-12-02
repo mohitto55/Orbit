@@ -1,10 +1,19 @@
 import { execFileSync } from 'child_process'
-import { promises as fs } from 'fs'
+import { promises as fs, readFileSync, writeFileSync } from 'fs'
 import path from 'path'
 import { expect, it } from 'vitest'
 import { beginOutputCapture, bindCaptureSession, endOutputCapture, freezeTerminalIntegration, prepareTerminalIntegration, readAgentError, readAgentOutput, takeAgentSignals } from '../src/core/terminalIntegration'
 import { tempDir } from './helpers'
 import { AGENT_PORT, expandPipeline, PipelineRunner, type Pipeline } from '../src/core/pipeline'
+
+function beginLegacyCapture(...args: Parameters<typeof beginOutputCapture>): string {
+  const prompt = beginOutputCapture(...args)
+  const file = path.join(args[0], 'capture.json')
+  const capture = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+  delete capture.protocol
+  writeFileSync(file, JSON.stringify(capture))
+  return prompt
+}
 
 it.each(['claude', 'codex'] as const)('%s의 실제 완료 스크립트는 최종 응답을 그대로 받고 요청한 실행에만 보관한다', async (kind) => {
   const dir = await tempDir('orbit-response-')
@@ -29,11 +38,11 @@ it.each(['claude', 'codex'] as const)('%s의 실제 완료 스크립트는 최�
   expect(takeAgentSignals(dir)).toEqual(['done'])
   expect(readAgentOutput(dir)).toBeUndefined()
   expect(await fs.readdir(dir)).not.toContain('agent-output.json')
-  beginOutputCapture(dir, prompt, sessionId)
+  beginLegacyCapture(dir, prompt, sessionId)
   await complete()
   expect(readAgentOutput(dir)).toBe(output)
   expect(takeAgentSignals(dir)).toEqual(['done'])
-  beginOutputCapture(dir, prompt, sessionId)
+  beginLegacyCapture(dir, prompt, sessionId)
   expect(readAgentOutput(dir)).toBeUndefined()
   expect(takeAgentSignals(dir)).toEqual([])
   endOutputCapture(dir)
@@ -56,7 +65,7 @@ it('Codex 제목 생성·하위 세션·중간 메시지는 무시하고 요청�
   ], edges: [{ from: 'ai', to: 'print' }, { from: 'ai', to: 'print', pin: 'data', fromPort: AGENT_PORT.output }] }
   const runner = new PipelineRunner({ createTerminal: async () => ({ id: 'tab', kind: 'codex', title: '', pid: 1 }), hasTerminal: () => true, getTerminal: () => undefined, whenReady: async () => {},
     submit: (_id, text) => { prompt = text }, runCommand() {}, completeTasks: async () => {}, emit() {},
-    beginOutputCapture: (_id, text) => beginOutputCapture(dir, text, sessionId), readAgentOutput: () => readAgentOutput(dir), endOutputCapture: () => endOutputCapture(dir)
+    beginOutputCapture: (_id, text) => beginLegacyCapture(dir, text, sessionId), readAgentOutput: () => readAgentOutput(dir), endOutputCapture: () => endOutputCapture(dir)
   })
   runner.start({ ...graph, ...expandPipeline(graph) })
   await new Promise<void>((resolve) => setImmediate(resolve))
@@ -85,7 +94,7 @@ it('Codex 제목 생성·하위 세션·중간 메시지는 무시하고 요청�
 it('새 Codex 탭의 전체 ID를 아직 찾지 못했어도 화면에서 받은 세션 ID 접두어로 제목 세션을 제외한다', async () => {
   const dir = await tempDir('orbit-final-prefix-'), integration = prepareTerminalIntegration(dir, 'codex', dir)
   const prompt = '같은 입력', sessionId = '11111111-2222-3333-4444-555555555555'
-  beginOutputCapture(dir, prompt, undefined, sessionId.slice(0, 29))
+  beginLegacyCapture(dir, prompt, undefined, sessionId.slice(0, 29))
   const notify = (id: string, output: string) => execFileSync(process.execPath, [integration.env.ORBIT_BRIDGE, 'notify'], { env: { ...process.env, ...integration.env }, input: JSON.stringify({ type: 'agent-turn-complete', 'thread-id': id, 'input-messages': [prompt], 'last-assistant-message': output }) })
   notify('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', '{"title":"잘못된 제목"}')
   expect(readAgentOutput(dir)).toBeUndefined()
@@ -99,7 +108,7 @@ it('Claude는 요청 프롬프트의 UserPromptSubmit 이후 같은 세션의 St
   const integration = prepareTerminalIntegration(dir, 'claude', dir), prompt = '이번 요청'
   const send = (action: string, event: Record<string, unknown>) => execFileSync(process.execPath, [integration.env.ORBIT_BRIDGE, action], { env: { ...process.env, ...integration.env }, input: JSON.stringify(event) })
   const stop = { hook_event_name: 'Stop', session_id: sessionId, last_assistant_message: '{"works":[]}' }
-  beginOutputCapture(dir, prompt, sessionId)
+  beginLegacyCapture(dir, prompt, sessionId)
   send('done', stop)
   expect(takeAgentSignals(dir)).toEqual([])
   send('prompt', { hook_event_name: 'UserPromptSubmit', session_id: sessionId, prompt: '이전 요청' })
@@ -124,16 +133,16 @@ it.each(['claude', 'codex'] as const)('%s는 Windows에서 기호가 소실돼�
       run('done', { hook_event_name: 'Stop', session_id: sessionId, last_assistant_message: output })
     }
   }
-  const first = beginOutputCapture(dir, prompt, sessionId)
+  const first = beginLegacyCapture(dir, prompt, sessionId)
   send(first.replace(/[·…]/g, ''), '첫 결과')
   expect(readAgentOutput(dir)).toBe('첫 결과')
-  const second = beginOutputCapture(dir, prompt, sessionId)
+  const second = beginLegacyCapture(dir, prompt, sessionId)
   send(first, '첫 결과의 지연 알림')
   expect(readAgentOutput(dir)).toBeUndefined()
   expect(takeAgentSignals(dir)).toEqual([])
   send(second.replace(/[·…]/g, ''), '둘째 결과')
   expect(readAgentOutput(dir)).toBe('둘째 결과')
-  const third = beginOutputCapture(dir, prompt, sessionId)
+  const third = beginLegacyCapture(dir, prompt, sessionId)
   send(third)
   // 마지막 글이 없어도 턴은 끝났다: 실패가 아니라 빈 응답이다.
   expect(readAgentError(dir)).toBeUndefined()
@@ -150,7 +159,7 @@ it('Claude가 도구 결과 뒤 글 없이 멈춰 Stop이 없어도, 입력 대�
   const transcript = path.join(dir, 'transcript.jsonl')
   const line = (row: object) => JSON.stringify(row) + '\n'
   await fs.writeFile(transcript, line({ type: 'user', message: { role: 'user', content: 'OLD_PROMPT' } }) + line({ type: 'assistant', message: { content: [{ type: 'text', text: 'OLD_ANSWER' }] } }))
-  const prompt = beginOutputCapture(dir, 'NEW_PROMPT', sessionId)
+  const prompt = beginLegacyCapture(dir, 'NEW_PROMPT', sessionId)
   const idle = { hook_event_name: 'Notification', notification_type: 'idle_prompt', session_id: sessionId, transcript_path: transcript }
   send('stall', idle)
   expect(readAgentOutput(dir)).toBeUndefined()
@@ -170,7 +179,7 @@ it('Claude가 도구 결과 뒤 글 없이 멈춰 Stop이 없어도, 입력 대�
 
 it('새 Codex 탭에서 세션을 모를 때는 제목 생성 스레드의 notify를 받지 않고, 접두어를 알면 그 세션만 받는다', async () => {
   const dir = await tempDir('orbit-codex-title-thread-'), integration = prepareTerminalIntegration(dir, 'codex', dir)
-  const prompt = beginOutputCapture(dir, 'TASK')
+  const prompt = beginLegacyCapture(dir, 'TASK')
   const notify = (thread: string, output: string) => execFileSync(process.execPath, [integration.env.ORBIT_BRIDGE, 'notify'], { env: { ...process.env, ...integration.env }, input: JSON.stringify({ type: 'agent-turn-complete', 'thread-id': thread, 'input-messages': [prompt], 'last-assistant-message': output }) })
   notify('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', '{"title":"TITLE"}')
   expect(readAgentOutput(dir)).toBeUndefined()

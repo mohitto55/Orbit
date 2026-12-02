@@ -33,7 +33,7 @@ export interface TerminalEvents {
   onError?: (message: string) => void
   onChange?: (info: TerminalInfo) => void
   /** 에이전트(Claude Code·Codex)가 응답 하나를 끝냈을 때 */
-  onAgentDone?: (id: string) => void
+  onAgentDone?: (id: string, source?: 'mcp', requestId?: string) => void
   /** 취소·CLI 종료·실패는 성공한 응답과 구분한다. */
   onAgentError?: (id: string, message: string) => void
   /** 에이전트가 권한 승인·사용자 선택을 기다리기 시작했거나(true) 다시 일을 시작했을 때(false) */

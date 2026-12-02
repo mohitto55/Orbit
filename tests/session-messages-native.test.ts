@@ -24,8 +24,10 @@ it.skipIf(!process.env.ORBIT_MESSAGE_SMOKE)('실제 Codex와 Claude가 MCP 메�
       const parsed = JSON.parse(body) as { tools?: unknown[] }
       const step = parsed.tools?.length ? steps[kind]++ : 100
       requests.push({ kind, body })
-      const tool = step === 0 ? kind === 'codex' ? 'send_message' : 'receive_messages' : step === 1 ? kind === 'codex' ? 'receive_messages' : 'send_message' : undefined
-      const args = tool === 'send_message' ? { to: kind === 'codex' ? 'b' : 'a', text: kind === 'codex' ? 'Codex에서 보낸 질문' : 'Claude에서 보낸 답변' } : { wait_seconds: 30 }
+      const tool = step === 0 ? kind === 'codex' ? 'send_message' : 'receive_messages' : step === 1 ? kind === 'codex' ? 'receive_messages' : 'send_message' : step === 2 ? 'complete_task' : undefined
+      const request_id = [...body.matchAll(/<!-- orbit-request:([a-f0-9-]{36}) -->/g)].at(-1)?.[1]
+      const args = tool === 'send_message' ? { to: kind === 'codex' ? 'b' : 'a', text: kind === 'codex' ? 'Codex에서 보낸 질문' : 'Claude에서 보낸 답변' }
+        : tool === 'complete_task' ? { request_id, output: kind === 'codex' ? 'Codex 대화 완료' : 'Claude 대화 완료' } : { wait_seconds: 30 }
       response.writeHead(200, { 'Content-Type': 'text/event-stream' })
       if (kind === 'claude') {
         const emit = (type: string, data: object) => response.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`)
@@ -64,12 +66,13 @@ it.skipIf(!process.env.ORBIT_MESSAGE_SMOKE)('실제 Codex와 Claude가 MCP 메�
       if (data.includes('\x1b]10;?')) workspace.write(id, '\x1b]10;rgb:ffff/ffff/ffff\x1b\\')
       if (data.includes('\x1b]11;?')) workspace.write(id, '\x1b]11;rgb:0000/0000/0000\x1b\\')
     },
-    onAgentDone: (id) => { runner.agentDone(id) }, onAgentError: (id, error) => { runner.terminalFailed(id, error) }, onExit() {}
+    onChange() { queueMicrotask(() => runner.terminalChanged()) },
+    onAgentDone: (id, source, requestId) => { runner.agentDone(id, false, source === 'mcp' ? requestId : undefined) }, onAgentError: (id, error) => { runner.terminalFailed(id, error) }, onExit() {}
   })
   const runner = new PipelineRunner({
     createTerminal: (kind) => workspace.open(kind, settings), hasTerminal: (id) => workspace.has(id), getTerminal: (id) => workspace.get(id), whenReady: (id) => workspace.whenReady(id),
     submit: (id, text) => workspace.submit(id, text), runCommand: (id, text) => workspace.runCommand(id, text),
-    beginOutputCapture: (id, text, schema, messages) => workspace.beginOutputCapture(id, text, schema, messages), readAgentOutput: (id) => workspace.readAgentOutput(id), endOutputCapture: (id) => workspace.endOutputCapture(id),
+    beginOutputCapture: (id, text, schema, messages) => workspace.beginOutputCapture(id, text, schema, messages), readAgentOutput: (id) => workspace.readAgentOutput(id), captureRequestId: (id) => workspace.captureRequestId(id), endOutputCapture: (id) => workspace.endOutputCapture(id),
     syncMessageRun: (id, scope) => workspace.syncMessageRun(id, scope), completeTasks: async () => {}, emit() {}
   })
   try {

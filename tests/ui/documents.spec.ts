@@ -127,7 +127,10 @@ for (const kind of ['role', 'design', 'system', 'knowledge', 'skill', 'request']
     const imageDocument = kind === 'request' ? path.join(orbit.ctx.dataRoot, 'domains/markdown-qa/domain.md') : file
     const source = path.relative(path.dirname(imageDocument), path.join(orbit.ctx.dataRoot, 'assets', createHash('sha256').update(picture).digest('hex') + '.svg')).split(path.sep).join('/')
     const expected = integrationSource.replace('- [ ]', '- [x]') + `\n\n저장 검증 한글\n\n![첨부.svg|75](${source})`
-    await expect.poll(async () => (kind === 'request' ? (await readDraft(file))!.content : (await readMd(file)).content).trim()).toBe(expected)
+    await expect.poll(async () => {
+      const saved = kind === 'request' ? await readDraft(file) : await readMd(file)
+      return saved?.content.trim()
+    }).toBe(expected)
     editor = await openDocument(orbit, kind)
     await expect(editor.locator('.cm-md-task-box').first()).toBeChecked()
     await editor.locator('.cm-content').focus()

@@ -1,5 +1,5 @@
 import { spawn, execFileSync } from 'child_process'
-import { promises as fs, readFileSync } from 'fs'
+import { promises as fs, readFileSync, writeFileSync } from 'fs'
 import path from 'path'
 import { expect, it } from 'vitest'
 import { beginOutputCapture, endOutputCapture, prepareTerminalIntegration, takeAgentSignals } from '../src/core/terminalIntegration'
@@ -111,6 +111,11 @@ it('Claude는 도구 실행 뒤와 Stop에서 새 메시지를 한 번만 읽고
   const integration = prepareTerminalIntegration(b, 'claude', root)
   beginOutputCapture(a, '작업', undefined, undefined, undefined, { root: scopeRoot, nodeId: 'a' })
   const tagged = beginOutputCapture(b, '작업', session, undefined, undefined, { root: scopeRoot, nodeId: 'b' })
+  // This case checks legacy Stop-hook message handling; new graph captures require MCP receipts.
+  const captureFile = path.join(b, 'capture.json')
+  const capture = JSON.parse(readFileSync(captureFile, 'utf8')) as Record<string, unknown>
+  delete capture.protocol
+  writeFileSync(captureFile, JSON.stringify(capture))
   const bridge = (action: string, event: object) => execFileSync(process.execPath, [integration.env.ORBIT_BRIDGE, action], { env: { ...process.env, ...integration.env }, input: JSON.stringify(event), encoding: 'utf8' })
   bridge('prompt', { hook_event_name: 'UserPromptSubmit', session_id: session, prompt: tagged })
   const ca = client(a)

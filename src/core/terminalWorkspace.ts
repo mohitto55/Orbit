@@ -5,7 +5,7 @@ import path from 'path'
 import { TerminalManager, terminalCommand, validateSessionId, type TerminalActivity, type TerminalEvents, type TerminalInfo, type TerminalKind, type TerminalSnapshot } from './terminal'
 import { encodeClaudeProjectDir } from './drift'
 import { codexMetadataFiles, readCodexMetadata, sameProjectPath } from './sessionMetadata'
-import { awaitTerminalHelpers, beginOutputCapture, bindCaptureSession, captureCodexResult, recoverClaudeTurn, submittedClaudeSession, capturePromptHash, endOutputCapture, readAgentError, readAgentOutput, freezeTerminalIntegration, prepareTerminalIntegration, readCliLaunch, resumeOptions, shellQuote, takeAgentSignals, withTerminalModel, withTerminalEffort, type CliLaunch } from './terminalIntegration'
+import { awaitTerminalHelpers, beginOutputCapture, bindCaptureSession, captureCodexResult, recoverClaudeTurn, submittedClaudeSession, capturePromptHash, endOutputCapture, readAgentError, readAgentOutput, readMcpCompletion, markMcpPhysicalPending, clearMcpPhysicalPending, freezeTerminalIntegration, prepareTerminalIntegration, readCliLaunch, resumeOptions, shellQuote, takeAgentSignals, withTerminalModel, withTerminalEffort, type CliLaunch } from './terminalIntegration'
 import { messageRoot, readMessageLog, writeMessageScope, type MessageBinding, type MessageScope } from './sessionMessages'
 import { CodexCaptureReader } from './codexCapture'
 import { effortProblem, modelProblem, type AgentOptions } from './agentModel'
@@ -118,7 +118,8 @@ export class TerminalWorkspace {
   private shellPastes = new Set<string>()
   private commands = new Set<string>()
   private codexFiles = new Map<string, { id: string; file: string }>()
-  private captures = new Map<string, { since: number; requestId: string; promptHash: string; reader?: CodexCaptureReader }>()
+  private captures = new Map<string, { since: number; requestId: string; promptHash: string; reader?: CodexCaptureReader; mcpNotified?: boolean }>()
+  private mcpPhysicalPending = new Map<string, string>()
   private readingCaptures = false
   /** Claude 제목이 턴 끝(✳)으로 바뀐 시각. 다시 일하면 지운다. */
   private claudeIdleAt = new Map<string, number>()
@@ -150,7 +151,16 @@ export class TerminalWorkspace {
               if (tab.kind === 'claude') {
                 // Claude는 일하는 동안 제목 앞에 스피너(◐◑◒◓ 등)를, 턴이 끝나면 ✳를 붙인다. 훅과 무관한 자체 신호다.
                 const glyph = /^(\S)\s/.exec(title)?.[1]
-                if (glyph === '✳') { if (!this.claudeIdleAt.has(id)) this.claudeIdleAt.set(id, Date.now()) }
+                if (glyph === '✳') {
+                  if (!this.claudeIdleAt.has(id)) this.claudeIdleAt.set(id, Date.now())
+                  const capture = this.captures.get(id)
+                  // A title emitted before this request's MCP receipt can be a
+                  // delayed startup/previous-turn idle. It cannot release the tab.
+                  if (!capture || readMcpCompletion(this.integrationDir(id)) !== undefined) {
+                    this.finishActivity(tab)
+                    if (!capture) this.clearMcpPhysicalPending(id)
+                  }
+                }
                 else if (glyph && !/[\p{L}\p{N}]/u.test(glyph)) this.claudeIdleAt.delete(id)
               }
               if (tab.kind === 'codex') {
@@ -166,7 +176,7 @@ export class TerminalWorkspace {
                   this.setWaiting(id, status === 'Waiting')
                   this.codexStatusTabs.add(id)
                   if (status === 'Ready') {
-                    if (!this.captures.has(id) || this.readAgentOutput(id) !== undefined) this.finishActivity(tab)
+                    if (!this.captures.has(id) || this.readAgentOutput(id) !== undefined) { this.finishActivity(tab); this.clearMcpPhysicalPending(id) }
                   }
                   else this.setActivity(tab, 'working')
                 }
@@ -215,6 +225,9 @@ export class TerminalWorkspace {
           for (const signal of takeAgentSignals(dir)) {
             // 완료 콜백이 다음 노드를 시작하면 이전 요청에서 읽은 나머지 신호는 폐기한다.
             if (this.captures.get(tab.id) !== capture) break
+            // Stop/notify/StopFailure has no request ID. For MCP-owned graph
+            // captures it may belong to the previous turn on the same CLI.
+            if ((capture || this.mcpPhysicalPending.has(tab.id)) && (signal === 'done' || signal === 'idle')) continue
             if (signal === 'ready') this.manager.markReady(tab.id)
             if (signal !== 'ready') this.acceptSubmit(tab.id)
             if (signal !== 'ready') this.setWaiting(tab.id, signal === 'waiting')
@@ -229,6 +242,19 @@ export class TerminalWorkspace {
               if (error || this.readAgentOutput(tab.id) !== undefined || (!this.captures.has(tab.id) && (tab.kind !== 'codex' || !this.codexStatusTabs.has(tab.id)))) this.finishActivity(tab)
               if (error) this.events.onAgentError?.(tab.id, error)
               else this.events.onAgentDone?.(tab.id)
+            }
+          }
+          // MCP submission completes the graph node before a CLI Stop/notify hook.
+          // Keep activity working until the CLI independently reports its turn idle.
+          if (capture && this.captures.get(tab.id) === capture && !capture.mcpNotified && readMcpCompletion(dir) !== undefined) {
+            markMcpPhysicalPending(dir, capture.requestId)
+            this.mcpPhysicalPending.set(tab.id, capture.requestId)
+            capture.mcpNotified = true
+            this.acceptSubmit(tab.id)
+            this.events.onAgentDone?.(tab.id, 'mcp', capture.requestId)
+            if (tab.activity === 'completed') {
+              this.finishActivity(tab)
+              this.clearMcpPhysicalPending(tab.id)
             }
           }
         }
@@ -318,6 +344,9 @@ export class TerminalWorkspace {
   }
 
   private launch(tab: SavedTab, settings: ProjectSettings, restoring: boolean, sequence = 0): void {
+    // A restart has retired the old generation. Its logical MCP completion
+    // cannot suppress ordinary CLI hooks in the replacement generation.
+    this.clearMcpPhysicalPending(tab.id)
     if (this.stopped || this.tabs.get(tab.id) !== tab) throw new Error('터미널이 닫혔습니다')
     this.codexFiles.delete(tab.id)
     this.captures.delete(tab.id)
@@ -386,6 +415,7 @@ export class TerminalWorkspace {
     this.syncLaunch(tab)
     const sessionId = !tab.codexPrefix || tab.sessionId?.startsWith(tab.codexPrefix) ? tab.sessionId : undefined
     const since = Date.now(), tagged = beginOutputCapture(this.integrationDir(id), prompt, sessionId, tab.codexPrefix, schema, messages && { root: messageRoot(this.file, messages.runId), nodeId: messages.nodeId })
+    this.claudeIdleAt.delete(id)
     const file = this.codexFiles.get(id)
     let reader: CodexCaptureReader | undefined
     if (file && file.id === sessionId) {
@@ -395,7 +425,14 @@ export class TerminalWorkspace {
     return tagged
   }
   readAgentOutput(id: string): string | undefined { return readAgentOutput(this.integrationDir(id)) }
+  captureRequestId(id: string): string | undefined { return this.captures.get(id)?.requestId }
   endOutputCapture(id: string): void { this.captures.delete(id); this.pendingSubmits.delete(id); endOutputCapture(this.integrationDir(id)) }
+  private clearMcpPhysicalPending(id: string): void {
+    const requestId = this.mcpPhysicalPending.get(id)
+    if (!requestId) return
+    this.mcpPhysicalPending.delete(id)
+    clearMcpPhysicalPending(this.integrationDir(id), requestId)
+  }
 
   private acceptSubmit(id: string): void { this.pendingSubmits.delete(id) }
 
@@ -801,6 +838,7 @@ export class TerminalWorkspace {
       try { generation = freezeTerminalIntegration(this.integrationDir(id)) }
       catch (error) { freezeError = error }
     }
+    this.clearMcpPhysicalPending(id)
     this.codexFiles.delete(id)
     this.captures.delete(id)
     this.tabs.delete(id)

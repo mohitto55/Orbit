@@ -1,4 +1,5 @@
 import { execFileSync } from 'child_process'
+import { readFileSync, writeFileSync } from 'fs'
 import path from 'path'
 import { expect, it } from 'vitest'
 import { ADD_PORT, AGENT_PORT, IF_PORT, PipelineRunner, expandPipeline, pipelineProblems, type PipeNode, type Pipeline } from '../src/core/pipeline'
@@ -8,10 +9,19 @@ import { tempDir } from './helpers'
 const sessionId = '11111111-2222-3333-4444-555555555555'
 const pasted = (text: string) => `\n\n<pasted_content id="595f">\n${text}\n</pasted_content id="595f">\n`
 
+function beginLegacyCapture(...args: Parameters<typeof beginOutputCapture>): string {
+  const prompt = beginOutputCapture(...args)
+  const file = path.join(args[0], 'capture.json')
+  const capture = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+  delete capture.protocol
+  writeFileSync(file, JSON.stringify(capture))
+  return prompt
+}
+
 it.each([false, true])('탭이 공백 네 칸으로 변환된 Claude 요청도 본문·요청 ID·세션을 검증한다 (포장: %s)', async (wrapped) => {
   const dir = await tempDir('orbit-claude-tabs-'), integration = prepareTerminalIntegration(dir, 'claude', dir)
   const prompt = '- 상위\n\t- 하위\n\t\t- 손자\n\n첫 줄\n둘째 줄'
-  const previous = beginOutputCapture(dir, prompt, sessionId), current = beginOutputCapture(dir, prompt, sessionId)
+  const previous = beginLegacyCapture(dir, prompt, sessionId), current = beginLegacyCapture(dir, prompt, sessionId)
   expect(current.startsWith(prompt)).toBe(true)
   const pack = (text: string) => wrapped ? pasted(text) : text
   const send = (action: string, event: object) => execFileSync(process.execPath, [integration.env.ORBIT_BRIDGE, action], { env: { ...process.env, ...integration.env }, input: JSON.stringify(event) })
@@ -30,8 +40,8 @@ it.each([false, true])('탭이 공백 네 칸으로 변환된 Claude 요청도 �
 it.each(['\n', '\r\n'])('Claude의 긴 붙여넣기 입력(%j)은 요청 본문·ID·세션이 일치할 때만 완료한다', async (newline) => {
   const dir = await tempDir('orbit-claude-paste-'), integration = prepareTerminalIntegration(dir, 'claude', dir)
   const prompt = '할 일 사전 검수·구현…\n' + '요구사항과 기존 검수 결과\n'.repeat(30000)
-  const previous = beginOutputCapture(dir, prompt, sessionId)
-  const current = beginOutputCapture(dir, prompt, sessionId)
+  const previous = beginLegacyCapture(dir, prompt, sessionId)
+  const current = beginLegacyCapture(dir, prompt, sessionId)
   const send = (action: string, event: object) => execFileSync(process.execPath, [integration.env.ORBIT_BRIDGE, action], { env: { ...process.env, ...integration.env }, input: JSON.stringify(event) })
   const stop = { hook_event_name: 'Stop', session_id: sessionId, last_assistant_message: '{"ready":true}' }
   const submit = { hook_event_name: 'UserPromptSubmit', session_id: sessionId, prompt: pasted(current) }
@@ -60,7 +70,7 @@ it.each(['\n', '\r\n'])('Claude의 긴 붙여넣기 입력(%j)은 요청 본문�
 
 it('원문에 pasted_content 태그가 있는 요청도 본문을 바꾸지 않고 비교한다', async () => {
   const dir = await tempDir('orbit-literal-paste-'), integration = prepareTerminalIntegration(dir, 'claude', dir)
-  const prompt = beginOutputCapture(dir, pasted('원문에 포함된 예시'), sessionId)
+  const prompt = beginLegacyCapture(dir, pasted('원문에 포함된 예시'), sessionId)
   const send = (action: string, event: object) => execFileSync(process.execPath, [integration.env.ORBIT_BRIDGE, action], { env: { ...process.env, ...integration.env }, input: JSON.stringify(event) })
   send('prompt', { hook_event_name: 'UserPromptSubmit', session_id: sessionId, prompt: pasted(prompt) })
   send('done', { hook_event_name: 'Stop', session_id: sessionId, last_assistant_message: '완료' })
@@ -96,7 +106,7 @@ it.each([true, false])('붙여넣기된 Claude 사전 검수 ready=%s 결과로 
       return { id: title, kind, title, pid: 1 }
     }, hasTerminal: () => true, getTerminal: () => undefined, whenReady: async () => {},
     submit: (id, text) => { prompts.set(id, text) }, runCommand() {}, completeTasks: async () => {}, emit() {},
-    beginOutputCapture: (id, text) => beginOutputCapture(path.join(dir, id), text, sessionId),
+    beginOutputCapture: (id, text) => beginLegacyCapture(path.join(dir, id), text, sessionId),
     readAgentOutput: (id) => readAgentOutput(path.join(dir, id)), endOutputCapture: (id) => endOutputCapture(path.join(dir, id))
   })
   const flush = () => new Promise<void>((resolve) => setImmediate(resolve))

@@ -44,7 +44,11 @@ it('동시에 시작한 Codex·Claude만 실행 범위에 묶고 완료·중지 
   expect(begin.mock.calls.find(([id]) => id === 'a')?.[3]).toEqual({ runId: state.runId, nodeId: 'a' })
   expect(begin.mock.calls.find(([id]) => id === 'b')?.[1]).toContain('receive_messages')
   expect(begin.mock.calls.find(([id]) => id === 'c')?.[3]).toBeUndefined()
-  expect(submit.mock.calls.find(([id]) => id === 'c')?.[1]).toBe('작업')
+  const isolatedPrompt = submit.mock.calls.find(([id]) => id === 'c')?.[1] as string
+  expect(isolatedPrompt).toMatch(/^작업\n\n\[Orbit 작업 완료\]\n/)
+  expect(isolatedPrompt).toContain('<!-- orbit-request:UUID -->')
+  expect(isolatedPrompt).toContain('complete_task({request_id, output})')
+  expect(isolatedPrompt).toContain('이 작업은 자동 완료되지 않습니다.')
   expect(sync.mock.lastCall?.[1]).toMatchObject({ status: 'running', nodes: { a: { status: 'running', peers: ['b'] }, b: { status: 'running', peers: ['a'] }, c: { peers: [] } } })
   runner.markDone(state.runId, 'a')
   expect(sync.mock.lastCall?.[1].nodes.a.status).toBe('done')

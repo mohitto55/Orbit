@@ -81,7 +81,7 @@ export function createApi(deps: ApiDeps) {
         },
         onChange: (info) => { deps.send('term-info', info); queueMicrotask(() => pipes.terminalChanged()) },
         onError: (message) => deps.send('term-error', message),
-        onAgentDone: (id) => pipes.agentDone(id),
+        onAgentDone: (id, source, requestId) => pipes.agentDone(id, false, source === 'mcp' ? requestId : undefined),
         onAgentError: (id, message) => pipes.terminalFailed(id, message),
         onAgentWaiting: (id, waiting) => pipes.agentWaiting(id, waiting),
         onCommandDone: (id, code, output) => pipes.commandDone(id, code, output)
@@ -125,6 +125,7 @@ export function createApi(deps: ApiDeps) {
     beginOutputCapture: (id, prompt, schema, messages) => terminals?.beginOutputCapture(id, prompt, schema, messages),
     syncMessageRun: (runId, scope) => terminals?.syncMessageRun(runId, scope),
     readAgentOutput: (id) => terminals?.readAgentOutput(id),
+    captureRequestId: (id) => terminals?.captureRequestId(id),
     endOutputCapture: (id) => terminals?.endOutputCapture(id),
     interrupt: (id) => terminals?.write(id, '\x03'),
     runCommand: (id, command) => terminals?.runCommand(id, command),

@@ -287,7 +287,7 @@ it('Claude 승인 알림과 Codex Waiting 제목을 승인 대기로 알리고, 
   expect(waiting).toHaveBeenCalledTimes(4)
 })
 
-it('Claude가 이번 요청을 받은 뒤 제목이 턴 끝(✳)으로 바뀌고 Stop 결과가 없으면 대화 기록의 답으로 마감하고, 승인 대기 중에는 기다린다', async () => {
+it('새 MCP 요청은 Claude 제목·대화 기록만으로 완료하지 않고 승인 대기 중에도 기다린다', async () => {
   const { workspace, settings, ptys, events, file, dir, signal } = await setup()
   const tab = workspace.create('claude', settings)
   const session = workspace.state().tabs[0].sessionId!
@@ -299,7 +299,7 @@ it('Claude가 이번 요청을 받은 뒤 제목이 턴 끝(✳)으로 바뀌고
     title('✳')
     const prompt = workspace.beginOutputCapture(tab.id, 'TASK')
     workspace.submit(tab.id, prompt)
-    const capture = JSON.parse(await fs.readFile(path.join(integration, 'capture.json'), 'utf8'))
+    const capture = JSON.parse(await fs.readFile(path.join(integration, 'capture.json'), 'utf8')) as Record<string, unknown>
     await fs.writeFile(path.join(integration, 'capture.json'), JSON.stringify({ ...capture, submitted: session }))
     await signal(tab.id, 'working')
     const row = (value: object) => JSON.stringify(value) + '\n'
@@ -310,8 +310,8 @@ it('Claude가 이번 요청을 받은 뒤 제목이 턴 끝(✳)으로 바뀌고
   await vi.advanceTimersByTimeAsync(5000)
   expect(events.onAgentDone).not.toHaveBeenCalled()
   await vi.advanceTimersByTimeAsync(5000)
-  expect(events.onAgentDone).toHaveBeenCalledWith(tab.id)
-  expect(workspace.readAgentOutput(tab.id)).toBe('FIRST_ANSWER')
+  expect(events.onAgentDone).not.toHaveBeenCalled()
+  expect(workspace.readAgentOutput(tab.id)).toBeUndefined()
   workspace.endOutputCapture(tab.id)
 
   events.onAgentDone.mockClear()
@@ -322,5 +322,6 @@ it('Claude가 이번 요청을 받은 뒤 제목이 턴 끝(✳)으로 바뀌고
   title('◑'); title('✳')
   await signal(tab.id, 'working')
   await vi.advanceTimersByTimeAsync(10000)
-  expect(workspace.readAgentOutput(tab.id)).toBe('SECOND_ANSWER')
+  expect(events.onAgentDone).not.toHaveBeenCalled()
+  expect(workspace.readAgentOutput(tab.id)).toBeUndefined()
 })

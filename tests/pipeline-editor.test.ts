@@ -288,7 +288,11 @@ describe('함수와 리스트 항목 편집 화면', () => {
     await mount(); await select('ai')
     const schema = () => {
       const prompt = host.querySelector('.pipe-preview pre')!.textContent!
-      return JSON.parse(prompt.slice(prompt.indexOf('{')))
+      const start = prompt.lastIndexOf('\n{')
+      expect(start).toBeGreaterThan(-1)
+      expect(prompt.slice(0, start)).toContain('현재 작업중인 내용')
+      expect(prompt.slice(0, start)).toContain('submit_output({request_id, result})')
+      return JSON.parse(prompt.slice(start + 1))
     }
     expect(host.textContent).toContain('Any properties are allowed until fields are added.')
     expect(schema().properties.works.items).toEqual({ type: 'object', description: '' })

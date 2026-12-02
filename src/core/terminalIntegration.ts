@@ -57,6 +57,12 @@ function captureRequest() {
     return capture.generation === generation ? capture : null;
   } catch { return null; }
 }
+function mcpPhysicalPending() {
+  try {
+    const pending = JSON.parse(fs.readFileSync(path.join(path.dirname(file), 'mcp-physical-pending.json'), 'utf8'));
+    return pending.generation === generation;
+  } catch { return false; }
+}
 function complete(event) {
   const state = read();
   if (!state || !state.running) return;
@@ -65,6 +71,9 @@ function complete(event) {
   if (codex ? event.type !== 'agent-turn-complete' : event.hook_event_name !== 'Stop' || event.agent_id) return;
   const sessionId = codex ? event['thread-id'] : event.session_id;
   const capture = captureRequest();
+  // New graph requests use request-scoped MCP receipts. Stop/notify lacks a
+  // reliable request ID and can belong to a previous turn in the same CLI.
+  if (capture?.protocol === 'mcp' || mcpPhysicalPending()) return;
   const expectedSession = capture?.sessionId || state.sessionId;
   // Codex는 숨은 제목 생성 스레드도 같은 notify로 agent-turn-complete를 보낸다 (openai/codex#43384).
   // 어느 스레드가 이 탭의 대화인지 모를 때는 notify를 믿지 않고, 세션 파일 판독(codexCapture)으로 받는다.
@@ -99,6 +108,7 @@ function stalled(event) {
   if (!state || !state.running || state.kind !== 'claude' || event.agent_id) return;
   if (event.notification_type && event.notification_type !== 'idle_prompt') return;
   const capture = captureRequest();
+  if (capture?.protocol === 'mcp') return;
   if (!capture || !capture.submitted || event.session_id !== capture.submitted) return;
   const dir = path.dirname(file), target = path.join(dir, 'agent-output.json');
   try { if (JSON.parse(fs.readFileSync(target, 'utf8')).requestId === capture.requestId) return; } catch {}
@@ -137,7 +147,7 @@ if (action === 'start') {
 } else if (action === 'stop') {
   const state = read();
   if (state) save({ ...state, running: false });
-} else if (action === 'hook' || action === 'prompt' || action === 'done' || action === 'notify' || action === 'stall') {
+} else if (action === 'hook' || action === 'prompt' || action === 'done' || action === 'notify' || action === 'stall' || action === 'failed') {
   let input = '';
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', chunk => { if (input.length < 8 * 1024 * 1024) input += chunk; });
@@ -146,9 +156,15 @@ if (action === 'start') {
       const event = JSON.parse(input.replace(/^\uFEFF/, ''));
       if (action === 'done' || (action === 'notify' && event.type === 'agent-turn-complete')) { complete(event); return; }
       if (action === 'stall') { stalled(event); return; }
+      if (action === 'failed') {
+        const capture = captureRequest();
+        if (capture?.protocol !== 'mcp' && !mcpPhysicalPending() && read()) fs.appendFileSync(path.join(path.dirname(file), 'agent.idle'), 'idle\n');
+        return;
+      }
       if (action === 'prompt') {
         const state = read(), capture = captureRequest();
         if (state?.kind !== 'claude' || !state.running || event.hook_event_name !== 'UserPromptSubmit' || event.agent_id) return;
+        if (capture?.protocol === 'mcp') return;
         if (capture && matchesClaudeRequest(event.prompt, capture) && (!capture.sessionId || capture.sessionId === event.session_id)) {
           fs.writeFileSync(path.join(path.dirname(file), 'capture.json'), JSON.stringify({ ...capture, submitted: event.session_id }));
         }
@@ -171,6 +187,7 @@ if (action === 'start') {
  */
 export const MCP_SERVER_NAME = 'orbit'
 export const MCP_SUBMIT_TOOL = 'submit_output'
+export const MCP_COMPLETE_TOOL = 'complete_task'
 const mcpServer = String.raw`
 const fs = require('node:fs');
 const path = require('node:path');
@@ -202,6 +219,7 @@ const ownerTimer = setInterval(() => {
 }, 100);
 ownerTimer.unref();
 const TOOL = 'submit_output';
+const COMPLETE = 'complete_task';
 const messages = require('./messages.cjs');
 const messageTools = [
   { name: 'list_peers', description: '현재 자동화에서 직접 대화 연결된 상대 ID·이름·종류·상태를 조회한다. 다른 실행과 연결하지 않은 세션은 보이지 않는다.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } },
@@ -211,6 +229,11 @@ const messageTools = [
 const NAMES = { string: 'String', number: 'Number', boolean: 'Boolean', object: 'Object', array: 'Array', null: 'Null' };
 function send(message) { process.stdout.write(JSON.stringify(message) + '\n'); }
 function typeOf(value) { return value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value; }
+function checkFinite(value, at) {
+  if (typeof value === 'number' && !Number.isFinite(value)) throw new Error('필드 "' + at + '": 숫자 범위를 넘었습니다');
+  if (Array.isArray(value)) value.forEach((item, i) => checkFinite(item, at + '[' + i + ']'));
+  else if (value && typeof value === 'object') for (const key of Object.keys(value)) checkFinite(value[key], at ? at + '.' + key : key);
+}
 function check(value, schema, at) {
   if (!schema || !schema.type) return;
   const actual = typeOf(value);
@@ -228,24 +251,43 @@ function check(value, schema, at) {
 function capture() {
   try {
     const request = JSON.parse(fs.readFileSync(path.join(dir, 'capture.json'), 'utf8'));
-    return owned() && request.generation === ownerGeneration ? request : null;
+    return owned() && request.generation === ownerGeneration && /^[a-f0-9-]{36}$/.test(request.requestId) ? request : null;
   } catch { return null; }
 }
-function submit(args) {
+function submit(args, plain = false) {
   const request = capture();
-  if (!request || !request.schema) throw new Error('지금은 Orbit 작업 그래프가 결과를 기다리지 않습니다. 이 도구를 부르지 말고 평소대로 응답하세요');
-  let result = args && args.result;
-  if (typeof result === 'string') { try { result = JSON.parse(result); } catch { throw new Error('result는 JSON 객체여야 합니다'); } }
-  if (typeOf(result) !== 'object') throw new Error('result는 JSON 객체(Dictionary)여야 합니다');
-  const schema = JSON.parse(request.schema);
-  try { check(result, schema, ''); }
-  catch (error) { throw new Error(error.message + '\n\n고쳐서 다시 제출하세요. 출력 구조:\n' + request.schema); }
-  const target = path.join(dir, 'mcp-output.json');
-  const pending = target + '.' + process.pid + '.tmp';
-  if (!owned() || capture()?.requestId !== request.requestId) throw new Error('Orbit 터미널이 종료되었습니다');
-  fs.writeFileSync(pending, JSON.stringify({ requestId: request.requestId, output: JSON.stringify(result) }));
-  if (!owned() || capture()?.requestId !== request.requestId) { fs.rmSync(pending, { force: true }); throw new Error('Orbit 터미널이 종료되었습니다'); }
-  fs.renameSync(pending, target);
+  if (!request || typeof args?.request_id !== 'string' || args.request_id !== request.requestId) throw new Error('현재 Orbit 작업 요청 ID가 아닙니다');
+  if (plain === !!request.schema) throw new Error(plain ? '출력 구조가 있는 작업에는 submit_output을 사용하세요' : '출력 구조가 없는 작업에는 complete_task를 사용하세요');
+  let output;
+  if (plain) {
+    if (typeof args.output !== 'string') throw new Error('output은 문자열이어야 합니다');
+    output = args.output;
+  } else {
+    let result = args.result;
+    if (typeof result === 'string') { try { result = JSON.parse(result); } catch { throw new Error('result는 JSON 객체여야 합니다'); } }
+    if (typeOf(result) !== 'object') throw new Error('result는 JSON 객체(Dictionary)여야 합니다');
+    checkFinite(result, '');
+    const schema = JSON.parse(request.schema);
+    try { check(result, schema, ''); }
+    catch (error) { throw new Error(error.message + '\n\n고쳐서 다시 제출하세요. 출력 구조:\n' + request.schema); }
+    output = JSON.stringify(result);
+  }
+  // A late request cannot evict B's receipt: each capture has its own target.
+  // Linking a unique temporary file makes the first successful submit the winner.
+  const target = path.join(dir, 'mcp-output.' + request.requestId + '.json');
+  const pending = target + '.' + process.pid + '.' + require('node:crypto').randomUUID() + '.tmp';
+  const receipt = JSON.stringify({ requestId: request.requestId, output, complete: true });
+  if (Buffer.byteLength(receipt, 'utf8') > 32 * 1024 * 1024) throw new Error('결과가 너무 큽니다. 결과를 줄여 다시 제출하세요');
+  if (!owned() || capture()?.requestId !== request.requestId) throw new Error('Orbit 작업 요청이 종료되었습니다');
+  try {
+    fs.writeFileSync(pending, receipt);
+    if (!owned() || capture()?.requestId !== request.requestId) throw new Error('Orbit 작업 요청이 종료되었습니다');
+    try { fs.linkSync(pending, target); }
+    catch (error) { if (error.code === 'EEXIST') throw new Error('이미 제출한 Orbit 작업 요청입니다'); throw error; }
+    // Publication is the commit point. Orbit may consume and remove this receipt
+    // immediately; checking the capture again would falsely reject an accepted result.
+    if (!owned() || capture()?.requestId !== request.requestId) fs.writeFileSync(target, JSON.stringify({ requestId: request.requestId, consumed: true }));
+  } finally { fs.rmSync(pending, { force: true }); }
 }
 async function handle(message) {
   const { id, method, params } = message;
@@ -255,9 +297,14 @@ async function handle(message) {
   if (method === 'ping') return send({ jsonrpc: '2.0', id, result: {} });
   if (method === 'tools/list') return send({ jsonrpc: '2.0', id, result: { tools: [{
     name: TOOL,
-    description: 'Orbit 작업 그래프가 요청한 결과를 제출한다. 프롬프트에 [출력 형식]이 있을 때만, 작업을 마친 뒤 한 번 부른다. 출력 구조에 맞지 않으면 틀린 곳을 알려 주므로 고쳐서 다시 부른다.',
-    inputSchema: { type: 'object', properties: { result: { type: 'object', description: '프롬프트의 출력 구조(JSON Schema)를 따르는 결과 객체' } }, required: ['result'] },
-    annotations: { title: 'Orbit 결과 제출', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    description: '출력 구조가 있는 Orbit 작업의 결과를 제출하고 다음 작업을 진행한다. orbit-request 표식의 ID를 request_id로 전달한다.',
+    inputSchema: { type: 'object', properties: { request_id: { type: 'string' }, result: { type: 'object', description: '프롬프트의 출력 구조(JSON Schema)를 따르는 결과 객체' } }, required: ['request_id', 'result'] },
+    annotations: { title: 'Orbit 결과 제출', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }
+  }, {
+    name: COMPLETE,
+    description: '출력 구조가 없는 Orbit 작업을 완료하고 다음 작업을 진행한다. orbit-request 표식의 ID를 request_id로 전달한다.',
+    inputSchema: { type: 'object', properties: { request_id: { type: 'string' }, output: { type: 'string' } }, required: ['request_id', 'output'] },
+    annotations: { title: 'Orbit 작업 완료', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }
   }, ...messageTools] } });
   if (method === 'tools/call') {
     if (params && messageTools.some(tool => tool.name === params.name)) {
@@ -267,8 +314,8 @@ async function handle(message) {
         return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(result) }] } });
       } catch (error) { return send({ jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: error.message }] } }); }
     }
-    if (!params || params.name !== TOOL) return send({ jsonrpc: '2.0', id, error: { code: -32602, message: '알 수 없는 도구입니다' } });
-    try { submit(params.arguments); return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: '제출했습니다. 결과를 다시 출력하지 말고 응답을 마치세요.' }] } }); }
+    if (!params || (params.name !== TOOL && params.name !== COMPLETE)) return send({ jsonrpc: '2.0', id, error: { code: -32602, message: '알 수 없는 도구입니다' } });
+    try { submit(params.arguments, params.name === COMPLETE); return send({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: '완료했습니다. 결과를 다시 출력하지 말고 응답을 마치세요.' }] } }); }
     catch (error) { return send({ jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: error.message }] } }); }
   }
   send({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } });
@@ -466,7 +513,7 @@ export function beginOutputCapture(dir: string, prompt: string, sessionId?: stri
   const promptHash = capturePromptHash(prompt)
   const claudePromptHash = prompt.includes('\t') ? capturePromptHash(prompt.replace(/\t/g, '    ')) : undefined
   const requestId = randomUUID()
-  writeFileSync(path.join(dir, 'capture.json'), JSON.stringify({ generation: state.generation, requestId, promptHash, claudePromptHash, sessionId, sessionPrefix, startedAt: Date.now(), ...(schema ? { schema } : {}), ...(messages ? { messages } : {}) }))
+  writeFileSync(path.join(dir, 'capture.json'), JSON.stringify({ protocol: 'mcp', generation: state.generation, requestId, promptHash, claudePromptHash, sessionId, sessionPrefix, startedAt: Date.now(), ...(schema ? { schema } : {}), ...(messages ? { messages } : {}) }))
   return `${prompt}\n\n<!-- orbit-request:${requestId} -->`
 }
 /** 이번 수집 요청을 Claude가 받았다면(UserPromptSubmit 훅이 확인) 그 세션 ID */
@@ -483,8 +530,8 @@ export function submittedClaudeSession(dir: string): string | undefined {
  */
 export function recoverClaudeTurn(dir: string, transcript: string): boolean {
   try {
-    const capture = JSON.parse(readFileSync(path.join(dir, 'capture.json'), 'utf8')) as { requestId: string; submitted?: string }
-    if (!capture.submitted) return false
+    const capture = JSON.parse(readFileSync(path.join(dir, 'capture.json'), 'utf8')) as { requestId: string; submitted?: string; protocol?: string }
+    if (!capture.submitted || capture.protocol === 'mcp') return false
     const target = path.join(dir, 'agent-output.json')
     try { if ((JSON.parse(readFileSync(target, 'utf8')) as { requestId?: string }).requestId === capture.requestId) return false } catch { /* 아직 결과 없음 */ }
     // 이번 요청 표식이 있는 프롬프트 줄 뒤의 마지막 답만 쓴다. 표식을 못 찾으면 지난 턴의 답을 쓰지 않도록 마감하지 않는다.
@@ -522,9 +569,10 @@ export function bindCaptureSession(dir: string, sessionPrefix: string): void {
 }
 export function readAgentError(dir: string): string | undefined {
   try {
-    const capture = JSON.parse(readFileSync(path.join(dir, 'capture.json'), 'utf8')) as { requestId: string }
+    const capture = JSON.parse(readFileSync(path.join(dir, 'capture.json'), 'utf8')) as { requestId: string; protocol?: string }
     // 마지막 메시지를 못 읽어도 도구로 제출한 결과가 있으면 실패가 아니다.
-    if (readMcpOutput(dir, capture.requestId) !== undefined) return undefined
+    if (readMcpCompletion(dir) !== undefined || readMcpOutput(dir, capture.requestId) !== undefined) return undefined
+    if (capture.protocol === 'mcp') return undefined
     const result = JSON.parse(readFileSync(path.join(dir, 'agent-output.json'), 'utf8')) as { requestId: string; error?: unknown }
     return result.requestId === capture.requestId && typeof result.error === 'string' ? result.error : undefined
   } catch { return undefined }
@@ -533,7 +581,8 @@ export function readAgentError(dir: string): string | undefined {
 /** notify 누락 시에도 같은 세션·요청·턴의 확정 결과만 복구한다. */
 export function captureCodexResult(dir: string, sessionId: string, promptHash: string, at: number, result: { output?: string; error?: string }, requestId?: string): boolean {
   try {
-    const capture = JSON.parse(readFileSync(path.join(dir, 'capture.json'), 'utf8')) as { requestId: string; sessionId?: string; sessionPrefix?: string; promptHash: string; startedAt: number }
+    const capture = JSON.parse(readFileSync(path.join(dir, 'capture.json'), 'utf8')) as { requestId: string; sessionId?: string; sessionPrefix?: string; promptHash: string; startedAt: number; protocol?: string }
+    if (capture.protocol === 'mcp') return false
     if (capture.promptHash !== promptHash || (requestId && capture.requestId !== requestId) || at < capture.startedAt || (capture.sessionId && capture.sessionId !== sessionId) || (capture.sessionPrefix && !sessionId.startsWith(capture.sessionPrefix))) return false
     const target = path.join(dir, 'agent-output.json'), pending = `${target}.tmp`
     writeFileSync(pending, JSON.stringify({ requestId: capture.requestId, ...result }))
@@ -543,7 +592,10 @@ export function captureCodexResult(dir: string, sessionId: string, promptHash: s
 }
 export function readAgentOutput(dir: string): string | undefined {
   try {
-    const capture = JSON.parse(readFileSync(path.join(dir, 'capture.json'), 'utf8')) as { requestId: string }
+    const capture = JSON.parse(readFileSync(path.join(dir, 'capture.json'), 'utf8')) as { requestId: string; protocol?: string }
+    const completed = readMcpCompletion(dir)
+    if (completed !== undefined) return completed
+    if (capture.protocol === 'mcp') return undefined
     const file = path.join(dir, 'agent-output.json')
     if (statSync(file).size > 32 * 1024 * 1024) return undefined
     const result = JSON.parse(readFileSync(file, 'utf8')) as { requestId: string; output?: unknown; error?: unknown }
@@ -552,6 +604,38 @@ export function readAgentOutput(dir: string): string | undefined {
     const submitted = readMcpOutput(dir, capture.requestId)
     if (submitted !== undefined) return submitted
     return typeof result.output === 'string' ? result.output : undefined
+  } catch { return undefined }
+}
+/** MCP receipt is a logical completion signal, independent of CLI Stop/notify. */
+export function readMcpCompletion(dir: string): string | undefined {
+  try {
+    const capture = JSON.parse(readFileSync(path.join(dir, 'capture.json'), 'utf8')) as { requestId: string; generation: string }
+    const state = JSON.parse(readFileSync(path.join(dir, 'state.json'), 'utf8')) as { generation: string; frozen?: boolean }
+    if (state.frozen || state.generation !== capture.generation || !/^[a-f0-9-]{36}$/.test(capture.requestId)) return undefined
+    return readMcpCompletionFor(dir, capture.requestId)
+  } catch { return undefined }
+}
+/** Keep unscoped Stop/StopFailure signals from releasing a still-answering CLI. */
+export function markMcpPhysicalPending(dir: string, requestId: string): void {
+  const state = JSON.parse(readFileSync(path.join(dir, 'state.json'), 'utf8')) as { generation: string; frozen?: boolean }
+  if (state.frozen) throw new Error('Orbit 터미널이 종료되었습니다')
+  const file = path.join(dir, 'mcp-physical-pending.json')
+  writeFileSync(`${file}.tmp`, JSON.stringify({ generation: state.generation, requestId }))
+  renameSync(`${file}.tmp`, file)
+}
+export function clearMcpPhysicalPending(dir: string, requestId: string): void {
+  try {
+    const file = path.join(dir, 'mcp-physical-pending.json')
+    const pending = JSON.parse(readFileSync(file, 'utf8')) as { requestId: string }
+    if (pending.requestId === requestId) rmSync(file, { force: true })
+  } catch { /* already cleared */ }
+}
+function readMcpCompletionFor(dir: string, requestId: string): string | undefined {
+  try {
+    const file = path.join(dir, `mcp-output.${requestId}.json`)
+    if (statSync(file).size > 32 * 1024 * 1024) return undefined
+    const result = JSON.parse(readFileSync(file, 'utf8')) as { requestId: string; output?: unknown; complete?: unknown }
+    return result.complete === true && result.requestId === requestId && typeof result.output === 'string' ? result.output : undefined
   } catch { return undefined }
 }
 function readMcpOutput(dir: string, requestId: string): string | undefined {
@@ -563,6 +647,24 @@ function readMcpOutput(dir: string, requestId: string): string | undefined {
   } catch { return undefined }
 }
 export function endOutputCapture(dir: string): void {
+  let requestId: string | undefined
+  try {
+    const capture = JSON.parse(readFileSync(path.join(dir, 'capture.json'), 'utf8')) as { requestId?: unknown }
+    if (typeof capture.requestId === 'string' && /^[a-f0-9-]{36}$/.test(capture.requestId)) requestId = capture.requestId
+  } catch { /* no active capture */ }
+  if (requestId) {
+    const receipt = path.join(dir, `mcp-output.${requestId}.json`)
+    const retired = JSON.stringify({ requestId, consumed: true })
+    // Retirement competes atomically with fs.linkSync. If cancellation wins,
+    // a prevalidated caller cannot publish after this capture is removed.
+    try { writeFileSync(receipt, retired, { flag: 'wx' }) }
+    catch (error) {
+      if (!(error && typeof error === 'object' && 'code' in error && error.code === 'EEXIST')) throw error
+      // A submitted receipt already owns the path. Keep the claim after
+      // consumption so delayed duplicate links still fail.
+      writeFileSync(receipt, retired)
+    }
+  }
   for (const name of ['capture.json', 'agent-output.json', 'mcp-output.json']) rmSync(path.join(dir, name), { force: true })
 }
 
@@ -619,7 +721,7 @@ export function prepareTerminalIntegration(dir: string, kind: TerminalKind, cwd:
   // echo ... >> "파일" 은 bash·cmd·PowerShell 어느 셸로 훅을 돌려도 동작한다
   const echo = (s: AgentSignal) => ({ type: 'command', command: `echo done >> "${slash(signalFile(dir, s))}"` })
   // 결과 제출 도구는 묻지 않고 쓰게 한다 (그래프 실행이 권한 확인에서 멈추지 않도록)
-  writeFileSync(settings, JSON.stringify({ permissions: { allow: [MCP_SUBMIT_TOOL, 'list_peers', 'send_message', 'receive_messages'].map(tool => `mcp__${MCP_SERVER_NAME}__${tool}`) }, hooks: { SessionStart: [{ hooks: [{ type: 'command', command: hookCommand('hook') }, echo('ready')] }], UserPromptSubmit: [{ hooks: [echo('working'), { type: 'command', command: hookCommand('prompt') }] }], PostToolUse: [{ matcher: '.*', hooks: [messageHook, echo('working')] }], Notification: [{ matcher: 'permission_prompt|elicitation_dialog', hooks: [echo('waiting')] }, { matcher: 'idle_prompt', hooks: [{ type: 'command', command: hookCommand('stall') }] }], Stop: [{ hooks: [{ type: 'command', command: hookCommand('done') }] }], StopFailure: [{ hooks: [echo('idle')] }] } }))
+  writeFileSync(settings, JSON.stringify({ permissions: { allow: [MCP_SUBMIT_TOOL, MCP_COMPLETE_TOOL, 'list_peers', 'send_message', 'receive_messages'].map(tool => `mcp__${MCP_SERVER_NAME}__${tool}`) }, hooks: { SessionStart: [{ hooks: [{ type: 'command', command: hookCommand('hook') }, echo('ready')] }], UserPromptSubmit: [{ hooks: [echo('working'), { type: 'command', command: hookCommand('prompt') }] }], PostToolUse: [{ matcher: '.*', hooks: [messageHook, echo('working')] }], Notification: [{ matcher: 'permission_prompt|elicitation_dialog', hooks: [echo('waiting')] }, { matcher: 'idle_prompt', hooks: [{ type: 'command', command: hookCommand('stall') }] }], Stop: [{ hooks: [{ type: 'command', command: hookCommand('done') }] }], StopFailure: [{ hooks: [{ type: 'command', command: hookCommand('failed') }] }] } }))
   if (kind === 'claude' && quota) {
     const config = JSON.parse(readFileSync(settings, 'utf8'))
     config.statusLine = prepareQuotaCapture(dir, cwd, quota.home, quota.dir, hookCommand('', path.join(dir, 'quota-status.cjs')))

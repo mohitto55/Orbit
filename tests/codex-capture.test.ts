@@ -14,6 +14,11 @@ it('notify가 없어도 요청 뒤에 확정된 같은 턴만 읽고 한글이 �
   const dir = await tempDir('orbit-codex-capture-'), file = path.join(dir, 'session.jsonl')
   prepareTerminalIntegration(dir, 'codex', dir)
   const session = '11111111-2222-3333-4444-555555555555', prompt = beginOutputCapture(dir, '구현·검증…', session)
+  // 이 사례는 notify가 없는 이전 대화 기록 수집 경로를 검증한다.
+  const captureFile = path.join(dir, 'capture.json')
+  const legacy = JSON.parse(await fs.readFile(captureFile, 'utf8')) as Record<string, unknown>
+  delete legacy.protocol
+  await fs.writeFile(captureFile, JSON.stringify(legacy))
   const at = Date.now()
   const reader = new CodexCaptureReader(file, at)
   const text = started(at - 5000, 'old') + input(at - 5000, prompt) + done(at - 4000, 'old', '오래된 결과') + started(at + 1, 'current') + input(at + 2, prompt.replace(/[·…]/g, ''))

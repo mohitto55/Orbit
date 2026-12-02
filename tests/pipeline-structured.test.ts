@@ -198,7 +198,7 @@ describe('구조화된 에이전트 실행', () => {
     const stored = (await listPipelines(ctx))[0], s = runnerSetup()
     s.runner.start({ ...stored, ...expandPipeline(stored) })
     await vi.waitFor(() => expect(s.sent).toHaveLength(1))
-    const sentSchema = JSON.parse(s.sent[0].text.slice(s.sent[0].text.indexOf('{')))
+    const sentSchema = JSON.parse(s.sent[0].text.slice(s.sent[0].text.lastIndexOf('\n{') + 1))
     expect(sentSchema.properties.works.items).toEqual({ type: 'object', description: '' })
     const response = { works: [{ title: '채팅방 목록 페이지네이션', status: 'in progress' }] }
     s.respond(JSON.stringify(response)); s.runner.agentDone('t1')
@@ -214,12 +214,18 @@ describe('구조화된 에이전트 실행', () => {
     // 출력 구조를 수집에 같이 넘겨 MCP 도구(submit_output)가 제출을 검사하게 한다
     expect(s.begin).toHaveBeenCalledWith('t1', s.sent[0].text, expect.any(String))
     expect(readOutputSchema(s.begin.mock.calls[0][2])).toEqual(schemaFromFields(fields))
+    expect(s.sent[0].text.endsWith(s.begin.mock.calls[0][2])).toBe(true)
     expect(s.sent[0].text).toContain('submit_output')
+    expect(s.sent[0].text).toContain('submit_output({request_id, result})')
+    expect(s.sent[0].text).toContain('orbit-request:UUID')
     s.respond(JSON.stringify(result))
     s.runner.agentDone('t1') // 응답이 1.5초 안에 끝나도 완료 신호를 놓치지 않는다.
     await vi.waitFor(() => expect(s.sent).toHaveLength(2))
     expect(s.runner.list()[0].nodes.agent.structuredOutput).toEqual(result)
-    expect(s.sent[1].text).toBe('다음 사람을 검토하세요\n\n"민수"')
+    expect(s.sent[1].text).toContain('다음 사람을 검토하세요\n\n"민수"')
+    expect(s.sent[1].text).toContain('complete_task({request_id, output})')
+    expect(s.sent[1].text).toContain('orbit-request:UUID')
+    expect(s.sent[1].text).toContain('호출이 성공하면 다음 작업이 시작')
     expect(s.end).toHaveBeenCalledWith('t1')
   })
 

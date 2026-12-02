@@ -80,14 +80,21 @@ describe('작업 그래프 세션 재사용', () => {
       const file = (await fs.readdir(root)).find((name) => name.endsWith('.json'))!
       const dir = path.join(root, `${file}.sessions`, target.id)
       if (cause === '취소') api.termWrite(target.id, '\x03')
-      else if (cause === '실패') await fs.writeFile(path.join(dir, 'agent.idle'), 'idle')
+      else if (cause === '실패') {
+        // An unscoped old StopFailure cannot fail the current MCP request.
+        const signal = path.join(dir, 'agent.idle')
+        await fs.writeFile(signal, 'idle')
+        await vi.waitFor(async () => expect(await fs.stat(signal).then(() => true, () => false)).toBe(false))
+        expect(api.pipelineRuns().find((r) => r.runId === run.runId)?.nodes).toMatchObject({ work: { status: 'running' }, next: { status: 'waiting' } })
+        api.termWrite(target.id, '\x03') // real cancellation still fails the run
+      }
       else {
         const stateFile = path.join(dir, 'state.json'), state = JSON.parse(await fs.readFile(stateFile, 'utf8')) as Record<string, unknown>
         await fs.writeFile(stateFile, JSON.stringify({ ...state, running: false }))
       }
       await vi.waitFor(() => expect(api.pipelineRuns().find((r) => r.runId === run.runId)).toMatchObject({ status: 'failed', nodes: { work: { status: 'failed' }, next: { status: 'skipped' } } }))
       expect(api.listPipelineRuns().runs.find((r) => r.runId === run.runId)?.status).toBe('failed')
-      expect(ptys[0].write).not.toHaveBeenCalledWith(expect.stringContaining('다음 작업'))
+      expect(ptys[0].write).not.toHaveBeenCalledWith(expect.stringMatching(/^\x1b\[200~다음 작업(?:\r|$)/))
     } finally { await api.killAllTerminals() }
   })
 
@@ -184,7 +191,10 @@ describe('작업 그래프 세션 재사용', () => {
         await vi.waitFor(() => expect(api.pipelineRuns().find((r) => r.runId === run.runId)?.nodes.work).toMatchObject({ status: 'running', termId: target.id }))
         expect((await api.termState()).tabs.find((tab) => tab.id === target.id)?.activity).toBe('working')
         expect(ptys).toHaveLength(2)
-        expect(targetPty.write).toHaveBeenCalledWith(expect.stringMatching(/^\x1b\[200~기존 대화에 보내는 작업\r\r<!-- orbit-request:[\w-]+ -->\x1b\[201~$/))
+        const pasted = vi.mocked(targetPty.write).mock.calls.map(([text]) => String(text)).find((text) => text.startsWith('\x1b[200~기존 대화에 보내는 작업'))
+        expect(pasted).toContain('complete_task({request_id, output})')
+        expect(pasted?.match(/<!-- orbit-request:[a-f0-9-]{36} -->/g)).toHaveLength(1)
+        expect(pasted?.endsWith('\x1b[201~')).toBe(true)
         await vi.waitFor(() => expect(targetPty.write).toHaveBeenLastCalledWith(kind === 'codex' ? '\x05\r' : '\r'))
         expect(otherPty.write).not.toHaveBeenCalledWith(expect.stringContaining('기존 대화에 보내는 작업'))
         expect(api.markNodeDone(run.runId, 'work')?.status).toBe('done')

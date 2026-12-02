@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { spawn as ptySpawn } from 'node-pty'
 import type { IPty } from 'node-pty'
 import { TerminalManager } from '../src/core/terminal'
-import { freezeTerminalIntegration, prepareTerminalIntegration } from '../src/core/terminalIntegration'
+import { beginOutputCapture, freezeTerminalIntegration, prepareTerminalIntegration, readAgentOutput } from '../src/core/terminalIntegration'
 import { TerminalWorkspace } from '../src/core/terminalWorkspace'
 import { stopOwnedChild } from '../src/main/ownedChild'
 import { tempDir } from './helpers'
@@ -108,23 +108,32 @@ it('suspend waits for an externally parented MCP helper and fences a replaced ge
   prepareTerminalIntegration(second, 'shell', root)
   const foreignGeneration = (JSON.parse(readFileSync(path.join(second, 'state.json'), 'utf8')) as { generation: string }).generation
   const foreign = childSpawn(process.execPath, [path.join(second, 'mcp.cjs'), second, foreignGeneration], { stdio: ['pipe', 'pipe', 'pipe'] })
+  let current: ChildProcess | undefined
   try {
     expect((await rpc(owned, 1, 'initialize')).result).toBeTruthy()
     expect((await rpc(foreign, 1, 'initialize')).result).toBeTruthy()
     await workspace.suspend()
     expect(alive(owned.pid!)).toBe(false)
     expect((await rpc(foreign, 2, 'ping')).result).toEqual({})
-    prepareTerminalIntegration(dir, 'shell', root)
-    const generation = (JSON.parse(readFileSync(path.join(dir, 'state.json'), 'utf8')) as { generation: string }).generation
-    await fs.writeFile(path.join(dir, 'capture.json'), JSON.stringify({ generation, requestId: 'replacement', schema: JSON.stringify({ type: 'object', properties: { result: { type: 'string' } } }) }))
-    expect(await fs.stat(path.join(dir, 'mcp-output.json')).then(() => true, () => false)).toBe(false)
+    const replacement = prepareTerminalIntegration(dir, 'shell', root)
+    const schema = JSON.stringify({ type: 'object', properties: { result: { type: 'string' } }, required: ['result'], additionalProperties: false })
+    beginOutputCapture(dir, 'new generation', undefined, undefined, schema)
+    const request_id = (JSON.parse(readFileSync(path.join(dir, 'capture.json'), 'utf8')) as { requestId: string }).requestId
+    const receipt = path.join(dir, `mcp-output.${request_id}.json`)
+    expect(await fs.stat(receipt).then(() => true, () => false)).toBe(false)
     // A stale configuration started after replacement must fail closed before initialize.
     const stale = childSpawn(server.command, server.args, { env: { ...process.env, ...server.env }, stdio: ['pipe', 'pipe', 'pipe'] })
     try { await expect(rpc(stale, 3, 'initialize')).rejects.toThrow(); expect(alive(stale.pid!)).toBe(false) }
     finally { await stopOwnedChild(stale) }
-    expect(await fs.stat(path.join(dir, 'mcp-output.json')).then(() => true, () => false)).toBe(false)
+    expect(await fs.stat(receipt).then(() => true, () => false)).toBe(false)
+    const freshServer = (JSON.parse(readFileSync(replacement.claudeMcp, 'utf8')) as { mcpServers: { orbit: { command: string; args: string[]; env: Record<string, string> } } }).mcpServers.orbit
+    current = childSpawn(freshServer.command, freshServer.args, { env: { ...process.env, ...freshServer.env }, stdio: ['pipe', 'pipe', 'pipe'] })
+    expect((await rpc(current, 4, 'initialize')).result).toBeTruthy()
+    const accepted = await rpc(current, 5, 'tools/call', { name: 'submit_output', arguments: { request_id, result: { result: 'current write' } } })
+    expect((accepted.result as { isError?: boolean }).isError).toBeUndefined()
+    expect(JSON.parse(readAgentOutput(dir)!)).toEqual({ result: 'current write' })
   } finally {
-    await Promise.all([workspace.suspend(), stopOwnedChild(owned), stopOwnedChild(foreign)])
+    await Promise.all([workspace.suspend(), stopOwnedChild(owned), stopOwnedChild(foreign), ...(current ? [stopOwnedChild(current)] : [])])
     await fs.rm(root, { recursive: true, force: true })
   }
 }, 15000)
@@ -134,14 +143,23 @@ it('an already initialized old MCP helper cannot write a new generation capture'
   prepareTerminalIntegration(dir, 'codex', dir)
   const oldGeneration = (JSON.parse(readFileSync(path.join(dir, 'state.json'), 'utf8')) as { generation: string }).generation
   const stale = childSpawn(process.execPath, [path.join(dir, 'mcp.cjs'), dir, oldGeneration], { stdio: ['pipe', 'pipe', 'pipe'] })
+  let current: ChildProcess | undefined
   try {
     expect((await rpc(stale, 1, 'initialize')).result).toBeTruthy()
-    prepareTerminalIntegration(dir, 'codex', dir)
-    const generation = (JSON.parse(readFileSync(path.join(dir, 'state.json'), 'utf8')) as { generation: string }).generation
-    await fs.writeFile(path.join(dir, 'capture.json'), JSON.stringify({ generation, requestId: 'replacement', schema: JSON.stringify({ type: 'object', properties: { result: { type: 'string' } } }) }))
-    await rpc(stale, 2, 'tools/call', { name: 'submit_output', arguments: { result: { result: 'stale write' } } }).catch(() => {})
-    expect(await fs.stat(path.join(dir, 'mcp-output.json')).then(() => true, () => false)).toBe(false)
-  } finally { await stopOwnedChild(stale); await fs.rm(dir, { recursive: true, force: true }) }
+    const replacement = prepareTerminalIntegration(dir, 'codex', dir)
+    const schema = JSON.stringify({ type: 'object', properties: { result: { type: 'string' } }, required: ['result'], additionalProperties: false })
+    beginOutputCapture(dir, 'new generation', undefined, undefined, schema)
+    const request_id = (JSON.parse(readFileSync(path.join(dir, 'capture.json'), 'utf8')) as { requestId: string }).requestId
+    await rpc(stale, 2, 'tools/call', { name: 'submit_output', arguments: { request_id, result: { result: 'stale write' } } }).catch(() => {})
+    expect(readAgentOutput(dir)).toBeUndefined()
+    expect(await fs.stat(path.join(dir, `mcp-output.${request_id}.json`)).then(() => true, () => false)).toBe(false)
+    const server = (JSON.parse(readFileSync(replacement.claudeMcp, 'utf8')) as { mcpServers: { orbit: { command: string; args: string[]; env: Record<string, string> } } }).mcpServers.orbit
+    current = childSpawn(server.command, server.args, { env: { ...process.env, ...server.env }, stdio: ['pipe', 'pipe', 'pipe'] })
+    expect((await rpc(current, 3, 'initialize')).result).toBeTruthy()
+    const accepted = await rpc(current, 4, 'tools/call', { name: 'submit_output', arguments: { request_id, result: { result: 'current write' } } })
+    expect((accepted.result as { isError?: boolean }).isError).toBeUndefined()
+    expect(JSON.parse(readAgentOutput(dir)!)).toEqual({ result: 'current write' })
+  } finally { await Promise.all([stopOwnedChild(stale), ...(current ? [stopOwnedChild(current)] : [])]); await fs.rm(dir, { recursive: true, force: true }) }
 }, 10000)
 
 it('suspend waits for an already closing tab and its externally parented MCP helper', async () => {

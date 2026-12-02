@@ -61,6 +61,20 @@ function setup(overrides: Partial<RunnerDeps> = {}) {
   return { runner, opened, sent, live, completed, state: () => last!, tick: (ms = 5000) => (clock += ms), settle }
 }
 
+function taskText(sent: { text: string; via: 'submit' | 'command' }[]): string[] {
+  return sent.map(({ text, via }) => {
+    if (via === 'command') return text
+    const marker = '\n\n[Orbit 작업 완료]\n'
+    const at = text.indexOf(marker)
+    expect(at).toBeGreaterThan(-1)
+    const instructions = text.slice(at + marker.length)
+    expect(instructions).toContain('<!-- orbit-request:UUID -->')
+    expect(instructions).toContain('complete_task({request_id, output})')
+    expect(instructions).toContain('이 작업은 자동 완료되지 않습니다.')
+    return text.slice(0, at)
+  })
+}
+
 describe('연동 · 터미널 작업 그래프', () => {
   it('중단 신호 전달에 실패해도 자동화 상태를 마감하고 다음 노드는 보내지 않는다', async () => {
     const { runner, state, settle, sent } = setup({ interrupt: () => { throw new Error('프로세스가 응답하지 않습니다') } })
@@ -107,14 +121,14 @@ describe('연동 · 터미널 작업 그래프', () => {
     expect(sent).toEqual([])
     ready()
     await settle()
-    expect(sent.map((s) => s.text)).toEqual(['a 할 일'])
+    expect(taskText(sent)).toEqual(['a 할 일'])
     runner.markDone(first.runId, 'a')
     await settle()
-    expect(sent.map((s) => s.text)).toEqual(['a 할 일', 'b 할 일'])
+    expect(taskText(sent)).toEqual(['a 할 일', 'b 할 일'])
     runner.markDone(other.runId, 'b')
     runner.start({ ...pipe([node('c', 'codex')], []), id: 'p3' })
     await settle()
-    expect(sent.map((s) => s.text)).toEqual(['a 할 일', 'b 할 일', 'c 할 일'])
+    expect(taskText(sent)).toEqual(['a 할 일', 'b 할 일', 'c 할 일'])
     expect(whenReady).toHaveBeenCalledTimes(1)
   })
 
@@ -130,7 +144,7 @@ describe('연동 · 터미널 작업 그래프', () => {
     reused = true
     runner.start({ ...pipe([node('b', 'codex')], []), id: 'p2' })
     await settle()
-    expect(sent.map((s) => s.text)).toEqual(['b 할 일'])
+    expect(taskText(sent)).toEqual(['b 할 일'])
   })
 
   it('[IN-F11-AC1] 작업 그래프를 저장하고 다시 읽는다 (없는 노드를 잇는 선·자기 자신으로 가는 선은 버린다)', async () => {
@@ -163,11 +177,11 @@ describe('연동 · 터미널 작업 그래프', () => {
     // a → b, a → c, (b, c) → d
     runner.start(pipe([node('a'), node('b'), node('c', 'codex'), node('d', 'shell')], [['a', 'b'], ['a', 'c'], ['b', 'd'], ['c', 'd']]))
     await settle()
-    expect(sent.map((s) => s.text)).toEqual(['a 할 일'])
+    expect(taskText(sent)).toEqual(['a 할 일'])
     tick()
     runner.agentDone('term-1')
     await settle()
-    expect(sent.map((s) => s.text)).toEqual(['a 할 일', 'b 할 일', 'c 할 일'])
+    expect(taskText(sent)).toEqual(['a 할 일', 'b 할 일', 'c 할 일'])
     expect(opened.map((o) => o.kind)).toEqual(['claude', 'claude', 'codex'])
     tick()
     runner.agentDone('term-2')
@@ -519,7 +533,8 @@ describe('터미널 그래프 · 노드 이름과 기능 명세 데이터 노드
     expect(sent).toEqual([{ termId: 'term-1', text: 'git diff', via: 'command' }])
     runner.commandDone('term-1', 0, '+ 새 줄')
     await settle()
-    expect(sent[1]).toMatchObject({ termId: 'term-2', text: '이 변경을 리뷰해\n\n+ 새 줄', via: 'submit' })
+    expect(sent[1]).toMatchObject({ termId: 'term-2', via: 'submit' })
+    expect(taskText([sent[1]])).toEqual(['이 변경을 리뷰해\n\n+ 새 줄'])
   })
 
   it('[DM-F02-AC1] 리스트 항목과 데이터 출력 선이 저장 후 그대로 읽힌다', async () => {
