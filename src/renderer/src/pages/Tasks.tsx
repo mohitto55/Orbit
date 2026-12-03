@@ -441,10 +441,10 @@ function TaskEditor({
         </div>
       </div>
       {badRange && <div className="small" style={{ color: 'var(--bad)' }}>종료일이 시작일보다 빠릅니다</div>}
-      <div className="field">
+      {task && <div className="field">
         <label>연결 (쉼표로 구분, 예: 도메인·기능 ID)</label>
         <input value={f.links} onChange={(e) => set('links', e.target.value)} />
-      </div>
+      </div>}
       <div className="field">
         <LiveMarkdownEditor label="세부 내용" value={f.body} onChange={(body) => set('body', body)} documentPath={task?.file ?? inbox?.file ?? 'tasks/new.md'} onAttachmentBusyChange={setAttaching} />
         <span className="small muted">변경 내용과 완료 조건의 체크는 저장을 누르면 반영됩니다.</span>

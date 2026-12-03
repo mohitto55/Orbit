@@ -19,6 +19,7 @@ it.skipIf(!process.env.ORBIT_ACTIVITY_SMOKE).each([
   await fs.mkdir(codexHome)
   const cwd = await fs.realpath(root)
   const requests: unknown[] = []
+  const submittedRequests = new Set<string>()
   const texts = (value: unknown): string[] => typeof value === 'string' ? [value] : Array.isArray(value) ? value.flatMap(texts) : value && typeof value === 'object' ? Object.values(value).flatMap(texts) : []
   // 로컬 고정 응답만 사용한다. 실제 모델이나 사용자 계정으로 요청하지 않는다.
   const server = createServer((request, response) => {
@@ -31,21 +32,33 @@ it.skipIf(!process.env.ORBIT_ACTIVITY_SMOKE).each([
         response.end('{}')
         return
       }
+      const requestId = mode !== 'manual' ? [...body.matchAll(/<!-- orbit-request:([a-f0-9-]{36}) -->/g)].at(-1)?.[1] : undefined
+      // Claude first makes a tool-free warmup request; only the actual turn can call MCP.
+      const tools = (JSON.parse(body) as { tools?: unknown[] }).tools
+      const complete = !!requestId && !!tools?.length && !submittedRequests.has(requestId)
+      if (complete) submittedRequests.add(requestId)
       response.writeHead(200, { 'Content-Type': 'text/event-stream' })
       if (request.url.includes('messages')) {
         const emit = (type: string, data: object) => response.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`)
         emit('message_start', { message: { id: 'msg_orbit', type: 'message', role: 'assistant', model: 'claude-sonnet-4-6', content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1, output_tokens: 0 } } })
         setTimeout(() => {
-          emit('content_block_start', { index: 0, content_block: { type: 'text', text: '' } })
-          emit('content_block_delta', { index: 0, delta: { type: 'text_delta', text: 'Orbit activity complete.' } })
+          if (complete) {
+            emit('content_block_start', { index: 0, content_block: { type: 'tool_use', id: 'tool_orbit_task', name: 'mcp__orbit__complete_task', input: {} } })
+            emit('content_block_delta', { index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ request_id: requestId, output: 'Orbit activity complete.' }) } })
+          } else {
+            emit('content_block_start', { index: 0, content_block: { type: 'text', text: '' } })
+            emit('content_block_delta', { index: 0, delta: { type: 'text_delta', text: 'Orbit activity complete.' } })
+          }
           emit('content_block_stop', { index: 0 })
-          emit('message_delta', { delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } })
+          emit('message_delta', { delta: { stop_reason: complete ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } })
           emit('message_stop', {})
           response.end()
         }, 800)
         return
       }
-      const message = { id: 'msg_orbit', type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'Orbit activity complete.', annotations: [] }] }
+      const message = complete
+        ? { id: 'call_orbit_task', type: 'function_call', call_id: 'call_orbit_task', namespace: 'mcp__orbit', name: 'complete_task', arguments: JSON.stringify({ request_id: requestId, output: 'Orbit activity complete.' }), status: 'completed' }
+        : { id: 'msg_orbit', type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'Orbit activity complete.', annotations: [] }] }
       response.write(`data: ${JSON.stringify({ type: 'response.created', response: { id: 'resp_orbit', status: 'in_progress', output: [] } })}\n\n`)
       setTimeout(() => {
         response.write(`data: ${JSON.stringify({ type: 'response.output_item.done', output_index: 0, item: message })}\n\n`)
@@ -65,6 +78,7 @@ it.skipIf(!process.env.ORBIT_ACTIVITY_SMOKE).each([
   vi.stubEnv('ANTHROPIC_AUTH_TOKEN', 'orbit-probe')
   vi.stubEnv('ANTHROPIC_API_KEY', '')
   const activity: TerminalActivity[] = []
+  const submittedPrompts: string[] = []
   let output = ''
   const settings = { name: 'activity native', driftIntervalDays: 7, reminderTime: '09:00' }
   const workspace = new TerminalWorkspace(path.join(root, 'workspace.json'), { projectDir: cwd, dataRoot: path.join(root, 'docs') }, spawn, {
@@ -74,15 +88,15 @@ it.skipIf(!process.env.ORBIT_ACTIVITY_SMOKE).each([
       if (data.includes('\x1b]10;?')) workspace.write(id, '\x1b]10;rgb:ffff/ffff/ffff\x1b\\')
       if (data.includes('\x1b]11;?')) workspace.write(id, '\x1b]11;rgb:0000/0000/0000\x1b\\')
     },
-    onChange(info) { if (info.activity && activity.at(-1) !== info.activity) activity.push(info.activity) },
-    onAgentDone: (id) => runner.agentDone(id),
+    onChange(info) { if (info.activity && activity.at(-1) !== info.activity) activity.push(info.activity); queueMicrotask(() => runner.terminalChanged()) },
+    onAgentDone: (id, source, requestId) => runner.agentDone(id, false, source === 'mcp' ? requestId : undefined),
     onAgentError: (id, message) => runner.terminalFailed(id, message),
     onExit() {}
   })
   const runner = new PipelineRunner({
     createTerminal: (kind) => workspace.open(kind, settings), hasTerminal: (id) => workspace.has(id), getTerminal: (id) => workspace.get(id),
-    whenReady: (id) => workspace.whenReady(id), submit: (id, text) => workspace.submit(id, text), runCommand: (id, text) => workspace.runCommand(id, text),
-    beginOutputCapture: (id, text) => workspace.beginOutputCapture(id, text), readAgentOutput: (id) => workspace.readAgentOutput(id), endOutputCapture: (id) => workspace.endOutputCapture(id),
+    whenReady: (id) => workspace.whenReady(id), submit: (id, text) => { submittedPrompts.push(text); workspace.submit(id, text) }, runCommand: (id, text) => workspace.runCommand(id, text),
+    beginOutputCapture: (id, text) => workspace.beginOutputCapture(id, text), readAgentOutput: (id) => workspace.readAgentOutput(id), captureRequestId: (id) => workspace.captureRequestId(id), endOutputCapture: (id) => workspace.endOutputCapture(id),
     completeTasks: async () => {}, emit() {}
   })
   try {
@@ -95,14 +109,17 @@ it.skipIf(!process.env.ORBIT_ACTIVITY_SMOKE).each([
       runner.start({ id: 'format', title: 'Task 원문 전달', file: '', nodes: [{ id: 'work', kind, text: prompt, terminal: 'new', terminalInput: { tabId: tab.id } }], edges: [] })
       const received = kind === 'claude' ? prompt.replace(/\t/g, '    ') : prompt
       await vi.waitFor(() => expect(texts(requests).some((text) => text.includes(received))).toBe(true), { timeout: 20000 })
+      expect(submittedPrompts).toHaveLength(1)
+      expect(submittedPrompts[0]).toContain(prompt)
       await vi.waitFor(() => expect(runner.list()[0].status).toBe('done'), { timeout: 15000 })
+      expect(submittedRequests.size).toBe(1)
     } else if (mode !== 'manual') {
       await vi.waitFor(() => expect(output).toContain('orbit-probe'), { timeout: 15000 })
       if (mode === 'missing-notify') await fs.writeFile(path.join(`${path.join(root, 'workspace.json')}.sessions`, tab.id, process.platform === 'win32' ? 'notify.ps1' : 'notify.sh'), process.platform === 'win32' ? '# notify intentionally omitted\n' : '#!/bin/sh\nexit 0\n')
       runner.start({ id: 'sequential', title: '연속 실행', file: '', nodes: ['first', 'second'].map((id) => ({ id, kind: 'codex', text: '한글·구현…검증 — 같은 요청', terminal: 'new', terminalInput: { tabId: tab.id } })), edges: [{ from: 'first', to: 'second' }] })
       await vi.waitFor(() => expect(runner.list()[0].status).toBe('done'), { timeout: 25000 })
       expect(Object.values(runner.list()[0].nodes).map((n) => n.output)).toEqual(['Orbit activity complete.', 'Orbit activity complete.'])
-      expect(activity).toEqual(['working', 'completed', 'working', 'completed'])
+      await vi.waitFor(() => expect(activity).toEqual(['working', 'completed', 'working', 'completed']), { timeout: 15000 })
     } else if (kind !== 'shell') {
       if (kind === 'codex') await vi.waitFor(() => expect(output).toContain('orbit-probe'), { timeout: 15000 })
       workspace.write(tab.id, 'OrbitManualActivityProbe')
@@ -124,7 +141,7 @@ it.skipIf(!process.env.ORBIT_ACTIVITY_SMOKE).each([
     await fs.writeFile(path.join(root, 'runs.json'), JSON.stringify(runner.list()))
     if (mode === 'task-format') await fs.writeFile(path.join(root, 'requests.json'), JSON.stringify(requests))
     console.info('Terminal activity diagnostics:', root)
-    workspace.suspend()
+    await workspace.suspend()
     vi.unstubAllEnvs()
     server.closeAllConnections()
     await new Promise<void>((resolve) => server.close(() => resolve()))

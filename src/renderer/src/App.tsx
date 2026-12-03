@@ -1,5 +1,6 @@
-import { Fragment, memo, useCallback, useEffect, useState, type ReactNode } from 'react'
+import { Fragment, memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { api, on, type Dashboard as DashboardData, type Project } from './api'
+import type { AccountChangeRequest } from '../../main/api'
 import { ChangeDialog, Modal, Toasts, UndoBar, errorToast, toast } from './ui'
 import Start from './pages/Start'
 import Dashboard from './pages/Dashboard'
@@ -16,8 +17,9 @@ import UpdateButton from './UpdatePanel'
 import { Logo } from './Logo'
 import Automation from './pages/Automation'
 import { AutomationProvider } from './Automation'
-import { AccountsProvider, AccountStatus } from './AccountStatus'
+import { AccountsProvider, AccountStatus, useAccounts } from './AccountStatus'
 import { AgentAccounts } from './AgentAccounts'
+import { accountBlock, defaultAccountId, type AccountView, type AgentProvider } from '../../core/agentAccounts'
 
 export type Page = 'dashboard' | 'domains' | 'reviews' | 'tasks' | 'verification' | 'drift' | 'knowledge' | 'graph' | 'terminal' | 'automation' | 'accounts' | 'settings'
 
@@ -48,6 +50,7 @@ export default function App() {
 }
 
 function Application() {
+  const { rows: accounts, loading: accountsLoading } = useAccounts()
   const [project, setProject] = useState<Project | null>(null)
   const [page, setPage] = useState<Page>(() => {
     const saved = localStorage.getItem('orbit:last-page')
@@ -57,6 +60,9 @@ function Application() {
   const [refreshKey, setRefreshKey] = useState(0)
   const [badges, setBadges] = useState<DashboardData | null>(null)
   const [capture, setCapture] = useState(false)
+  const [accountChange, setAccountChange] = useState<{ request: Omit<AccountChangeRequest, 'mode'>; sourceTitle: string; sourceAccount: string; target: AccountView } | null>(null)
+  const [changingAccount, setChangingAccount] = useState(false), [accountChangeError, setAccountChangeError] = useState('')
+  const accountChangeBusy = useRef(false)
 
   const reloadBadges = useCallback(() => {
     if (project) api.dashboard().then(setBadges).catch(() => {})
@@ -65,6 +71,8 @@ function Application() {
   useEffect(() => {
     api.currentProject().then(setProject).catch(errorToast)
   }, [])
+
+  useEffect(() => { setAccountChange(null) }, [project?.projectDir])
 
   useEffect(() => {
     reloadBadges()
@@ -96,6 +104,33 @@ function Application() {
     setPage(p)
     localStorage.setItem('orbit:last-page', p)
     setFocus(f)
+  }
+
+  const selectAccount = async (provider: AgentProvider, targetId: string) => {
+    if (accountChangeBusy.current || accountChange) return
+    accountChangeBusy.current = true; setChangingAccount(true)
+    try {
+      const [rows, source] = await Promise.all([api.listAgentAccounts(), api.termPeekAccountSource(provider, targetId)])
+      const target = rows.find((row) => row.provider === provider && row.id === targetId)
+      if (!target || !target.enabled) throw new Error('사용 가능한 계정을 선택하세요')
+      const expectedSelectedId = rows.find((row) => row.provider === provider && row.selected)?.id ?? defaultAccountId(provider)
+      const request = { provider, targetId, expectedSelectedId, ...(source ? { source: { id: source.id, accountId: source.accountId, pid: source.pid, launchSequence: source.launchSequence } } : {}) }
+      if (source) {
+        setAccountChange({ request, sourceTitle: source.title, sourceAccount: rows.find((row) => row.id === source.accountId)?.label ?? source.accountId, target })
+        setAccountChangeError('')
+      } else await api.changeAgentAccount({ ...request, mode: 'keep' })
+    } finally { accountChangeBusy.current = false; setChangingAccount(false) }
+  }
+
+  const applyAccountChange = async (mode: AccountChangeRequest['mode']) => {
+    if (!accountChange || accountChangeBusy.current) return
+    accountChangeBusy.current = true; setChangingAccount(true); setAccountChangeError('')
+    try {
+      const created = await api.changeAgentAccount({ ...accountChange.request, mode })
+      setAccountChange(null)
+      if (created) go('terminal', created.id)
+    } catch (error) { setAccountChangeError(error instanceof Error ? error.message : String(error)) }
+    finally { accountChangeBusy.current = false; setChangingAccount(false) }
   }
 
   if (!project) {
@@ -137,7 +172,7 @@ function Application() {
           })}
         </nav>
         <div className="side-foot">
-          <AccountStatus onManage={() => go('accounts')} />
+          <AccountStatus onManage={() => go('accounts')} onSelect={selectAccount} changing={changingAccount || !!accountChange} />
           <UpdateButton />
           <button className="ghost" onClick={() => setCapture(true)} title="Ctrl+Shift+Space">
             + 할 일 추가
@@ -165,12 +200,25 @@ function Application() {
         <PageView visible={page === 'knowledge'}><KnowledgePage {...props} /></PageView>
         <PageView visible={page === 'graph'}><GraphPage {...props} /></PageView>
         <PageView visible={page === 'settings'}><Settings {...props} onSaved={() => api.currentProject().then(setProject)} /></PageView>
-        <PageView visible={page === 'accounts'}><div className="page"><h2>계정·사용량</h2><AgentAccounts onTerminal={(id) => go('terminal', id)} /></div></PageView>
-        <PageView visible={page === 'automation'}><Automation {...props} focus={page === 'automation' ? focus : undefined} /></PageView>
+        <PageView visible={page === 'accounts'}><div className="page"><h2>계정·사용량</h2><AgentAccounts onTerminal={(id) => go('terminal', id)} onSelect={selectAccount} changing={changingAccount || !!accountChange} /></div></PageView>
+        <PageView visible={page === 'automation'}><Automation {...props} focus={page === 'automation' ? focus : undefined} onSelectAccount={selectAccount} changingAccount={changingAccount || !!accountChange} /></PageView>
         <Terminals visible={page === 'terminal'} focus={page === 'terminal' ? focus : undefined} onGraphs={() => go('automation', 'graphs')} />
         </AutomationProvider>
       </main>
       {capture && <QuickCapture onClose={() => setCapture(false)} onSaved={() => setRefreshKey((k) => k + 1)} />}
+      {accountChange && (() => {
+        const target = accountsLoading ? accountChange.target : accounts.find((row) => row.provider === accountChange.request.provider && row.id === accountChange.request.targetId)
+        const blocked = target ? accountBlock(target, target.observation) : undefined
+        return <Modal title="계정 변경" onClose={() => { if (!changingAccount) setAccountChange(null) }}>
+          <p>현재 “{accountChange.sourceTitle}” 대화는 {accountChange.sourceAccount} 계정으로 계속 실행됩니다. {target?.label ?? accountChange.target.label} 계정을 새 작업의 기본 계정으로 선택합니다.</p>
+          <p className="small muted">기존 대화와 탭은 두 선택 모두에서 유지됩니다. 새 세션은 선택한 계정으로 새 대화를 시작하며 대화 기록이나 로그인 정보를 옮기지 않습니다.</p>
+          {!target && <p role="alert">선택한 계정이 등록 해제되었습니다. 취소하고 다시 선택하세요.</p>}
+          {target && !target.enabled && <p role="alert">선택한 계정이 사용 중지되었습니다. 취소하고 다시 선택하세요.</p>}
+          {target?.enabled && blocked && <p role="alert">새 세션 시작 보류: {blocked.message}{blocked.retryAt ? ` · 다시 시도: ${new Date(blocked.retryAt).toLocaleString()}` : ''}. 기존 세션 유지는 선택할 수 있습니다.</p>}
+          {accountChangeError && <p role="alert">{accountChangeError}</p>}
+          <div className="row end"><button disabled={changingAccount} onClick={() => setAccountChange(null)}>취소</button><button disabled={changingAccount || !target?.enabled} onClick={() => void applyAccountChange('keep')}>기존 세션 유지</button><button className="primary" disabled={changingAccount || !target?.enabled || !!blocked} onClick={() => void applyAccountChange('fresh')}>{changingAccount ? '적용 중…' : '새 계정으로 새 세션 시작'}</button></div>
+        </Modal>
+      })()}
       <ChangeDialog />
       <Toasts />
       <UndoBar />

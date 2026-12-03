@@ -11,7 +11,7 @@ import { CodexCaptureReader } from './codexCapture'
 import { effortProblem, modelProblem, type AgentOptions } from './agentModel'
 import { agentModels } from './agentModels'
 import type { Ctx, ProjectSettings } from './workspace'
-import { ACCOUNT_CREDENTIAL_ENV, defaultAccountId, type AgentProvider } from './agentAccounts'
+import { ACCOUNT_CREDENTIAL_ENV, AGENT_LABELS, defaultAccountId, type AgentProvider } from './agentAccounts'
 
 interface AccountOptions { accountId?: string; accountHome?: string }
 
@@ -48,6 +48,15 @@ export interface TerminalLayout {
 
 export interface TerminalState extends TerminalLayout {
   tabs: TerminalSnapshot[]
+}
+
+export interface ActiveAccountSource {
+  id: string
+  kind: AgentProvider
+  title: string
+  accountId: string
+  pid: number
+  launchSequence: number
 }
 
 export type TerminalOrderPosition = 'before' | 'after'
@@ -325,7 +334,7 @@ export class TerminalWorkspace {
   }
 
   /** 새 탭을 연다. resume을 주면 로컬에 저장된 그 대화를 이어서 연다. */
-  create(kind: TerminalKind, settings: ProjectSettings, cols = 100, rows = 30, options: AgentOptions & AccountOptions & { title?: string; resume?: string } = {}): TerminalSnapshot {
+  create(kind: TerminalKind, settings: ProjectSettings, cols = 100, rows = 30, options: AgentOptions & AccountOptions & { title?: string; resume?: string; tabId?: string } = {}): TerminalSnapshot {
     if (this.stopped) throw new Error('터미널 작업 공간이 닫혔습니다')
     if (!['shell', 'claude', 'codex'].includes(kind)) throw new Error('지원하지 않는 터미널 종류입니다')
     if (options.resume) validateSessionId(options.resume)
@@ -334,7 +343,9 @@ export class TerminalWorkspace {
     const effort = kind !== 'shell' ? options.effort : undefined
     if (kind !== 'shell' && effortProblem(kind, effort)) throw new Error(effortProblem(kind, effort))
     const resume = kind === 'shell' ? undefined : options.resume
-    const tab: SavedTab = { id: `term-${randomUUID()}`, kind, title: options.title ?? { shell: '터미널', claude: 'Claude Code', codex: 'Codex' }[kind], cols, rows, output: '', createdAt: Date.now(), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(resume ? { sessionId: resume } : kind === 'claude' ? { sessionId: randomUUID() } : {}), ...(this.groups.some((g) => g.id === this.activeGroup) ? { groupId: this.activeGroup } : {}) }
+    const id = options.tabId ?? `term-${randomUUID()}`
+    if (this.tabs.has(id)) throw new Error('이미 존재하는 터미널 ID입니다')
+    const tab: SavedTab = { id, kind, title: options.title ?? { shell: '터미널', claude: 'Claude Code', codex: 'Codex' }[kind], cols, rows, output: '', createdAt: Date.now(), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(resume ? { sessionId: resume } : kind === 'claude' ? { sessionId: randomUUID() } : {}), ...(this.groups.some((g) => g.id === this.activeGroup) ? { groupId: this.activeGroup } : {}) }
     if (kind !== 'shell') { tab.accountId = options.accountId; tab.accountHome = options.accountHome }
     this.tabs.set(tab.id, tab)
     try { this.launch(tab, settings, !!resume) } catch (e) { this.tabs.delete(tab.id); throw e }
@@ -610,6 +621,22 @@ export class TerminalWorkspace {
 
   state(): TerminalState { return { ...this.layout(), tabs: [...this.tabs.values()].map((tab) => this.snapshot(tab)) } }
 
+  /** Read the current CLI launch identity without changing the tab or restoring dormant sessions. */
+  activeAccountSource(provider: AgentProvider, targetId: string): ActiveAccountSource | null {
+    const tab = this.active ? this.tabs.get(this.active) : undefined
+    if (!tab || tab.exited !== undefined) return null
+    const launch = readCliLaunch(this.integrationDir(tab.id))
+    if (launch?.running === false) return null
+    const kind = launch?.running ? launch.kind : tab.kind
+    if (kind !== provider) return null
+    const home = launch?.running ? launch.home : tab.launch?.home ?? tab.accountHome
+    const accountId = home && this.accounts.identify ? this.accounts.identify(provider, home) : tab.kind === provider ? this.info(tab).accountId ?? defaultAccountId(provider) : defaultAccountId(provider)
+    const pid = this.manager.snapshot(tab.id)?.pid ?? 0
+    if (!pid || accountId === targetId) return null
+    const launchSequence = launch?.launchSequence ?? (launch?.runId && launch.runId !== launch.generation ? 1 : 0)
+    return { id: tab.id, kind: provider, title: tab.kind === provider ? tab.title : AGENT_LABELS[provider], accountId, pid, launchSequence }
+  }
+
   private inActiveGroup(tab: SavedTab): boolean {
     return this.activeGroup === 'all' || (this.activeGroup === 'ungrouped' ? !tab.groupId : tab.groupId === this.activeGroup)
   }
@@ -830,11 +857,12 @@ export class TerminalWorkspace {
     this.save()
     return this.snapshot(tab)
   }
-  async kill(id: string): Promise<void> {
+  async kill(id: string, includeTentative = false): Promise<void> {
+    if (!/^term-[a-f0-9-]{36}$/.test(id)) throw new Error('터미널 ID가 올바르지 않습니다')
     if (this.stopped) return this.suspendPromise ?? Promise.resolve()
     let generation: string | undefined
     let freezeError: unknown
-    if (this.tabs.has(id)) {
+    if (this.tabs.has(id) || includeTentative) {
       try { generation = freezeTerminalIntegration(this.integrationDir(id)) }
       catch (error) { freezeError = error }
     }

@@ -101,8 +101,10 @@ export class AgentAccountStore {
 
   async selection(): Promise<AccountSelection> { await this.load(); await this.queue; return { claude: defaultAccountId('claude'), codex: defaultAccountId('codex'), ...this.selected } }
 
-  select(provider: AgentProvider, id: string): Promise<void> {
+  select(provider: AgentProvider, id: string, expectedSelectedId?: string, validate?: () => void): Promise<void> {
     return this.serial(async () => {
+      if (expectedSelectedId && (this.selected[provider] ?? defaultAccountId(provider)) !== expectedSelectedId) throw new Error('다른 창에서 실행 계정이 변경되었습니다. 다시 선택하세요')
+      validate?.()
       const account = this.accounts().find((row) => row.id === id && row.provider === provider)
       if (!account || !account.enabled) throw new Error('사용 가능한 계정을 선택하세요')
       const previous = this.selected; this.selected = { ...previous, [provider]: id }
@@ -143,6 +145,36 @@ export class AgentAccountStore {
       const block = accountBlock(view, view.observation)
       if (block) throw new Error(block.message)
       return create(structuredClone(account))
+    })
+  }
+
+  /** A fresh tab is tentative until the new default is durable. The caller owns exact-tab cleanup on failure. */
+  async selectAndLaunch<T>(provider: AgentProvider, id: string, expectedSelectedId: string, validate: () => void, create: (account: AgentAccount) => Promise<T>, undo: (created: T) => Promise<void>): Promise<T> {
+    const chosen = await this.resolve(provider, id)
+    const observed = await this.view(chosen)
+    if (!observed.observation || Date.now() - Date.parse(observed.observation.checkedAt) > 60_000) await this.refresh(chosen.id)
+    return this.serial(async () => {
+      if (this.stopped) throw new Error('계정 조회가 종료되었습니다')
+      if ((this.selected[provider] ?? defaultAccountId(provider)) !== expectedSelectedId) throw new Error('다른 창에서 실행 계정이 변경되었습니다. 다시 선택하세요')
+      validate()
+      const account = this.accounts().find((row) => row.id === chosen.id && row.provider === provider)
+      if (!account) throw new Error(`${AGENT_LABELS[provider]} 계정을 다시 선택하세요`)
+      const view = await this.view(account)
+      const block = accountBlock(view, view.observation)
+      if (block) throw new Error(block.message)
+      const created = await create(structuredClone(account))
+      const previous = this.selected
+      this.selected = { ...previous, [provider]: id }
+      try { await this.persist() }
+      catch (error) {
+        this.selected = previous
+        const failures: unknown[] = [error]
+        try { await undo(created) } catch (cleanupError) { failures.push(cleanupError) }
+        try { await this.persist() } catch (rollbackError) { failures.push(rollbackError) }
+        if (failures.length > 1) throw new AggregateError(failures, '계정 선택과 새 터미널 되돌리기에 실패했습니다')
+        throw error
+      }
+      return created
     })
   }
 

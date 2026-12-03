@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useAccounts } from './AccountStatus'
+import { useAccounts, type SelectAccount } from './AccountStatus'
 import { api } from './api'
 import { RunDrawer } from './Automation'
 import { AGENT_LABELS, AGENT_PROVIDERS, accountBlock, freshQuotaWindows, type AccountView, type AgentAccountInput, type AgentProvider } from '../../core/agentAccounts'
@@ -30,7 +30,7 @@ function AccountEditor({ account, onClose }: { account?: AccountView; onClose: (
   </RunDrawer>
 }
 
-export function AgentAccounts({ onTerminal }: { onTerminal: (id: string) => void }) {
+export function AgentAccounts({ onTerminal, onSelect, changing }: { onTerminal: (id: string) => void; onSelect: SelectAccount; changing: boolean }) {
   const { rows, error, loading } = useAccounts()
   const [editing, setEditing] = useState<AccountView | 'new'>(), [busy, setBusy] = useState<string>()
   const act = async (row: AccountView, action: 'refresh' | 'open' | 'remove') => {
@@ -64,7 +64,7 @@ export function AgentAccounts({ onTerminal }: { onTerminal: (id: string) => void
         {observation?.retryAt && <p className="small muted">다시 확인: {new Date(observation.retryAt).toLocaleString()}</p>}
         {block && <p className="small run-status waiting">{block.message}</p>}
         <p className="small muted">계정 확인: {observation ? new Date(observation.checkedAt).toLocaleString() : '아직 조회하지 않음'}{observation?.quotaCheckedAt ? ` · 사용량 확인: ${new Date(observation.quotaCheckedAt).toLocaleString()}` : ''}</p>
-        <div className="row"><button disabled={!!busy || !row.enabled || row.selected} onClick={() => void api.selectAgentAccount(row.provider, row.id).catch(errorToast)}>{row.selected ? '현재 선택' : '이 계정으로 전환'}</button><button disabled={!!busy} onClick={() => void act(row, 'refresh')}>{busy === row.id ? '처리 중…' : '새로고침'}</button><button onClick={() => setEditing(row)}>계정 설정</button><button disabled={!!busy} onClick={() => void act(row, 'open')}>로그인 / 터미널 열기</button>{!row.builtin && <button className="ghost danger" disabled={!!busy || row.selected} onClick={() => void act(row, 'remove')}>등록 해제</button>}</div>
+        <div className="row"><button disabled={!!busy || changing || !row.enabled || row.selected} onClick={() => void onSelect(row.provider, row.id).catch(errorToast)}>{row.selected ? '현재 선택' : '이 계정으로 전환'}</button><button disabled={!!busy} onClick={() => void act(row, 'refresh')}>{busy === row.id ? '처리 중…' : '새로고침'}</button><button onClick={() => setEditing(row)}>계정 설정</button><button disabled={!!busy} onClick={() => void act(row, 'open')}>로그인 / 터미널 열기</button>{!row.builtin && <button className="ghost danger" disabled={!!busy || row.selected} onClick={() => void act(row, 'remove')}>등록 해제</button>}</div>
       </article>
     })}</div>}
     {editing && <AccountEditor account={editing === 'new' ? undefined : editing} onClose={() => setEditing(undefined)} />}

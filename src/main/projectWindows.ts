@@ -1,6 +1,6 @@
 import { promises as fs } from 'fs'
 import path from 'path'
-import { createApi, type ApiDeps } from './api'
+import { createApi, type AccountChangeRequest, type ApiDeps } from './api'
 import { createAiCheckApi } from './aiCheckApi'
 import type { Ctx } from '../core/workspace'
 
@@ -108,9 +108,11 @@ export class ProjectWindows {
     if (!Object.hasOwn(runtime.methods, name)) return Promise.reject(new Error('지원하지 않는 동작입니다'))
     const fn = runtime.methods[name as keyof typeof runtime.methods] as (...args: unknown[]) => unknown
     return Promise.resolve().then(async () => {
-      const result = await fn(...args)
+      const result = name === 'changeAgentAccount'
+        ? await runtime.api.changeAgentAccount(args[0] as AccountChangeRequest, () => this.windows.get(id) === runtime && runtime.members.has(id) && !this.stopped)
+        : await fn(...args)
       if (name === 'termRestart') for (const other of runtime.members) if (other !== id) this.deps.send(other, 'term-restarted', result)
-      if (/^term(Create|Kill|Rename|Reorder|Move|Delete|SelectGroup|Restart|SetAgentOptions)/.test(name)) runtime.send('term-layout', await runtime.api.termLayout())
+      if (/^term(Create|Kill|Activate|Rename|Reorder|Move|Delete|SelectGroup|Restart|SetAgentOptions)/.test(name) || (name === 'changeAgentAccount' && result)) runtime.send('term-layout', await runtime.api.termLayout())
       return result
     })
   }

@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { api, on } from './api'
-import { AGENT_LABELS, AGENT_PROVIDERS, defaultAccountId, freshQuotaWindows, type AccountView } from '../../core/agentAccounts'
+import { AGENT_LABELS, AGENT_PROVIDERS, defaultAccountId, freshQuotaWindows, type AccountView, type AgentProvider } from '../../core/agentAccounts'
 import { errorToast } from './ui'
 
 const AccountsContext = createContext<{ rows: AccountView[]; loading: boolean; busy: boolean; error: string; refresh: (force?: boolean) => Promise<void> }>({ rows: [], loading: true, busy: false, error: '', refresh: async () => {} })
@@ -37,13 +37,15 @@ export function remainingQuota(row?: AccountView): string {
   return windows.length ? windows.map((item) => `${item.label} 잔여 ${Math.max(0, 100 - item.usedPercent).toFixed(0)}%`).join(' · ') : '사용량 미확인'
 }
 
-export function AccountStatus({ onManage }: { onManage: () => void }) {
+export type SelectAccount = (provider: AgentProvider, id: string) => Promise<void>
+
+export function AccountStatus({ onManage, onSelect, changing }: { onManage: () => void; onSelect: SelectAccount; changing: boolean }) {
   const { rows, busy, error, refresh } = useAccounts()
   return <section className="account-status" aria-label="실행 계정과 사용량">
     <div className="row between"><button className="link" onClick={onManage}>계정·사용량</button><button className="icon" aria-label="모든 계정 사용량 새로고침" disabled={busy} onClick={() => void refresh()} title="사용량 새로고침">↻</button></div>
     {AGENT_PROVIDERS.map((provider) => {
       const selected = rows.find((row) => row.provider === provider && row.selected)
-      return <div key={provider}><label htmlFor={`active-account-${provider}`}>{AGENT_LABELS[provider]}</label><select id={`active-account-${provider}`} aria-label={`${AGENT_LABELS[provider]} 현재 계정`} value={selected?.id ?? defaultAccountId(provider)} onChange={(e) => void api.selectAgentAccount(provider, e.target.value).catch(errorToast)}>
+      return <div key={provider}><label htmlFor={`active-account-${provider}`}>{AGENT_LABELS[provider]}</label><select id={`active-account-${provider}`} aria-label={`${AGENT_LABELS[provider]} 현재 계정`} value={selected?.id ?? defaultAccountId(provider)} disabled={changing} onChange={(e) => void onSelect(provider, e.target.value).catch(errorToast)}>
         {!rows.length && <option value={defaultAccountId(provider)}>기본 계정</option>}
         {rows.filter((row) => row.provider === provider).map((row) => <option key={row.id} value={row.id} disabled={!row.enabled}>{row.observation?.email ?? row.label}</option>)}
       </select><small title={selected?.observation?.message}>{selected?.enabled === false ? '새 작업 사용 중지 · ' : ''}{remainingQuota(selected)}</small></div>

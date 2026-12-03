@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'child_process'
 import { promises as fs } from 'fs'
 import path from 'path'
 import os from 'os'
-import { createHash } from 'crypto'
+import { createHash, randomUUID } from 'crypto'
 import * as ws from '../core/workspace'
 import * as dm from '../core/domain'
 import * as sp from '../core/spec'
@@ -20,7 +20,7 @@ import { checkAnchors } from '../core/codecheck'
 import { ensureModelSection } from '../core/model'
 import { listChanges, readSnapshot, type ChangeInput, type ChangeSet } from '../core/changes'
 import { exists, writeMd } from '../core/md'
-import type { TerminalKind } from '../core/terminal'
+import type { TerminalKind, TerminalSnapshot } from '../core/terminal'
 import { TerminalWorkspace, type TerminalOrderPosition } from '../core/terminalWorkspace'
 import { readSessionTitle } from '../core/sessionTitles'
 import { agentModels } from '../core/agentModels'
@@ -44,6 +44,14 @@ export interface ApiDeps {
   scheduleNow?: () => number
   accountProbe?: (account: AgentAccount) => Promise<AccountObservation>
   accounts?: AgentAccountStore
+}
+
+export interface AccountChangeRequest {
+  provider: AgentProvider
+  targetId: string
+  expectedSelectedId: string
+  mode: 'keep' | 'fresh'
+  source?: { id: string; accountId: string; pid: number; launchSequence: number }
 }
 
 export function createApi(deps: ApiDeps) {
@@ -633,6 +641,7 @@ export function createApi(deps: ApiDeps) {
       return (await terms()).state()
     },
     async termLayout() { return (await terms()).layout() },
+    async termPeekAccountSource(provider: AgentProvider, targetId: string) { return (terminals ?? (loadingTerminals ? await loadingTerminals : null))?.activeAccountSource(provider, targetId) ?? null },
     async termAcknowledge(id: string, revision: number) { (await terms()).acknowledge(id, revision) },
     async termActivate(id: string) {
       const workspace = await terms()
@@ -678,6 +687,49 @@ export function createApi(deps: ApiDeps) {
     listAgentAccounts: () => accounts.list(),
     recheckAccountSchedules: () => scheduler?.recheckBlocked(),
     selectAgentAccount: (provider: AgentProvider, id: string) => accountUpdated(accounts.select(provider, id)),
+    async changeAgentAccount(request: AccountChangeRequest, senderActive?: () => boolean): Promise<TerminalSnapshot | undefined> {
+      if (!request || !AGENT_PROVIDERS.includes(request.provider) || typeof request.targetId !== 'string' || !request.targetId || typeof request.expectedSelectedId !== 'string' || !request.expectedSelectedId || !['keep', 'fresh'].includes(request.mode) || (request.source && (typeof request.source.id !== 'string' || typeof request.source.accountId !== 'string' || !Number.isInteger(request.source.pid) || !Number.isSafeInteger(request.source.launchSequence) || request.source.launchSequence < 0))) throw new Error('계정 변경 요청을 확인하세요')
+      if (request.mode === 'fresh' && !request.source) throw new Error('새 세션을 시작할 기존 터미널을 다시 선택하세요')
+      const c = need(), revision = projectRevision, workspace = terminals ?? (loadingTerminals ? await loadingTerminals : null)
+      const validate = () => {
+        if (ctx !== c || revision !== projectRevision || shuttingDown || senderActive && !senderActive()) throw new Error('프로젝트가 변경되었습니다. 계정을 다시 선택하세요')
+        if (loadingTerminals && !terminals || terminals !== workspace) throw new Error('현재 세션이 변경되었습니다. 계정을 다시 선택하세요')
+        const affected = workspace?.activeAccountSource(request.provider, request.targetId)
+        if (!request.source) {
+          if (affected) throw new Error('현재 세션이 변경되었습니다. 계정을 다시 선택하세요')
+        } else if (!affected || affected.id !== request.source.id || affected.accountId !== request.source.accountId || affected.pid !== request.source.pid || affected.launchSequence !== request.source.launchSequence && !(request.source.launchSequence === 0 && affected.launchSequence === 1)) {
+          throw new Error('현재 세션이 변경되었거나 다시 시작되었습니다. 계정을 다시 선택하세요')
+        }
+      }
+      validate()
+      if (request.mode === 'keep') {
+        await accounts.select(request.provider, request.targetId, request.expectedSelectedId, validate)
+        void scheduler?.recheckBlocked().catch((error: unknown) => console.error('계정 변경 후 예약 확인 실패:', error))
+        return undefined
+      }
+      if (!workspace) throw new Error('새 세션을 시작할 기존 터미널을 다시 선택하세요')
+      const settings = await ws.readSettings(c), tabId = `term-${randomUUID()}`, priorActive = workspace.layout().active
+      const undo = async (id: string) => {
+        const restore = workspace.layout().active === id && ctx === c && revision === projectRevision && priorActive && workspace.layout().tabs.some((tab) => tab.id === priorActive)
+        const closing = workspace.kill(id, true)
+        let restoreError: unknown
+        if (restore) try { workspace.activate(priorActive) } catch (error) { restoreError = error }
+        let closeError: unknown
+        try { await closing } catch (error) { closeError = error }
+        if (restoreError || closeError) throw new AggregateError([restoreError, closeError].filter((error) => error !== undefined), '새 터미널 되돌리기에 실패했습니다')
+      }
+      const info = await accounts.selectAndLaunch(request.provider, request.targetId, request.expectedSelectedId, validate, async (account) => {
+        validate()
+        try { return workspace.create(request.provider, settings, undefined, undefined, { tabId, accountId: account.id, accountHome: account.builtin ? undefined : account.configDir }) }
+        catch (error) {
+          try { await undo(tabId) } catch (cleanupError) { throw new AggregateError([error, cleanupError], '새 터미널 시작과 되돌리기에 실패했습니다') }
+          throw error
+        }
+      }, (created) => undo(created.id))
+      deps.send('term-created', info)
+      void scheduler?.recheckBlocked().catch((error: unknown) => console.error('계정 변경 후 예약 확인 실패:', error))
+      return info
+    },
     refreshAgentAccounts: (force = false) => force ? accountUpdated(accounts.refreshAll(true)) : accounts.refreshAll(false),
     saveAgentAccount: (input: AgentAccountInput) => accountUpdated(accounts.save(input)),
     removeAgentAccount: (id: string) => accountUpdated(accounts.remove(id)),

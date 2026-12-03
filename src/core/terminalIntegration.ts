@@ -6,6 +6,8 @@ import { messageRuntime } from './sessionMessages'
 import { prepareQuotaCapture } from './agentQuotaCapture'
 
 export interface CliLaunch {
+  generation?: string
+  launchSequence?: number
   kind: 'codex' | 'claude'
   cwd: string
   args: string[]
@@ -137,16 +139,18 @@ function stalled(event) {
 }
 const action = process.argv[2];
 if (action === 'start') {
-  if (!read()) process.exit(0);
+  const previous = read();
+  if (!previous) process.exit(0);
   const kind = process.argv[3];
   const args = process.argv.slice(4);
   const index = args.findIndex(arg => kind === 'codex' ? arg === 'resume' : ['--resume', '-r', '--session-id'].includes(arg));
   const candidate = args[index + 1];
   const sessionId = index >= 0 && /^[a-f0-9-]{36}$/i.test(candidate || '') ? candidate : undefined;
-  save({ generation, kind, cwd: process.cwd(), args, sessionId, runId: require('node:crypto').randomUUID(), home: process.env[kind === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR'], running: true });
+  const sequence = Number.isSafeInteger(previous.launchSequence) && previous.launchSequence >= 0 ? previous.launchSequence : previous.runId && previous.runId !== generation ? 1 : 0;
+  save({ generation, kind, cwd: process.cwd(), args, sessionId, runId: require('node:crypto').randomUUID(), launchSequence: sequence + 1, home: process.env[kind === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR'], running: true });
 } else if (action === 'stop') {
   const state = read();
-  if (state) save({ ...state, running: false });
+  if (state) save({ ...state, running: false, launchSequence: (Number.isSafeInteger(state.launchSequence) && state.launchSequence >= 0 ? state.launchSequence : state.runId && state.runId !== generation ? 1 : 0) + 1 });
 } else if (action === 'hook' || action === 'prompt' || action === 'done' || action === 'notify' || action === 'stall' || action === 'failed') {
   let input = '';
   process.stdin.setEncoding('utf8');
@@ -707,7 +711,7 @@ export function prepareTerminalIntegration(dir: string, kind: TerminalKind, cwd:
   // Codex -c 값은 TOML이다. JSON 문자열·배열은 TOML 기본 문자열·배열로도 읽힌다.
   const codexMcp = `mcp_servers.${MCP_SERVER_NAME}={command=${JSON.stringify(slash(server.command))},args=${JSON.stringify(server.args)},env={ELECTRON_RUN_AS_NODE="1"}}`
   writeFileSync(init, platform === 'win32' ? powershellInit : path.basename(process.env.SHELL ?? '') === 'fish' ? fishInit : posixInit)
-  writeFileSync(state, JSON.stringify({ generation, runId: generation, kind, cwd, args: [], running: kind !== 'shell' }))
+  writeFileSync(state, JSON.stringify({ generation, runId: generation, launchSequence: 0, kind, cwd, args: [], running: kind !== 'shell' }))
   const hookCommand = (action: string, script = helper) => platform === 'win32'
     ? `powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(`$env:ELECTRON_RUN_AS_NODE='1'; $OutputEncoding=[Console]::InputEncoding=[System.Text.UTF8Encoding]::new($false); [Console]::In.ReadToEnd() | & ${shellQuote(process.execPath)} ${shellQuote(script)} ${action}`, 'utf16le').toString('base64')}`
     : `ELECTRON_RUN_AS_NODE=1 ${shellQuote(process.execPath)} ${shellQuote(script)} ${action}`
@@ -785,6 +789,8 @@ export function readCliLaunch(dir: string): CliLaunch | undefined {
     if (!['codex', 'claude'].includes(state.kind ?? '') || typeof state.cwd !== 'string' || !path.isAbsolute(state.cwd) || typeof state.running !== 'boolean') return
     if (!Array.isArray(state.args) || !state.args.every((arg) => typeof arg === 'string')) return
     if (state.home !== undefined && typeof state.home !== 'string') return
+    if (state.generation !== undefined && typeof state.generation !== 'string') return
+    if (state.launchSequence !== undefined && (!Number.isSafeInteger(state.launchSequence) || state.launchSequence < 0)) return
     if (state.sessionId !== undefined && typeof state.sessionId !== 'string') return
     if (state.sessionId && !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$/.test(state.sessionId)) return
     return state as CliLaunch
