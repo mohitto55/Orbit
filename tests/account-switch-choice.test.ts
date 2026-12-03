@@ -13,7 +13,8 @@ import type { AccountObservation, AgentAccount } from '../src/core/agentAccounts
 import { tempDir } from './helpers'
 
 type FakePty = { pid: number; alive: boolean; kill: ReturnType<typeof vi.fn>; env?: Record<string, string | undefined> }
-const fake = vi.hoisted(() => ({ nextPid: 2000, ptys: [] as FakePty[], failTargetWrite: false }))
+// Fake PTYs use non-OS PIDs so rollback never invokes taskkill on a real process.
+const fake = vi.hoisted(() => ({ nextPid: -1000, ptys: [] as FakePty[], failTargetWrite: false }))
 vi.mock('node-pty', () => ({ spawn: vi.fn((...args: Parameters<typeof spawn>) => {
   let exit: ((event: { exitCode: number }) => void) | undefined
   const pty: FakePty & Record<string, unknown> = {
@@ -35,7 +36,7 @@ afterEach(async () => {
   for (const api of instances.splice(0)) await api.killAllTerminals()
   for (const store of stores.splice(0)) await store.dispose()
   vi.restoreAllMocks(); vi.unstubAllEnvs()
-  fake.ptys.length = 0; fake.nextPid = 2000; fake.failTargetWrite = false
+  fake.ptys.length = 0; fake.nextPid = -1000; fake.failTargetWrite = false
   for (const dir of dirs.splice(0)) await fs.rm(dir, { recursive: true, force: true, maxRetries: 3 })
 })
 

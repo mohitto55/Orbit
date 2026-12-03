@@ -165,7 +165,7 @@ export class TerminalManager {
     const id = options.id ?? `term-${randomUUID()}`
     const env = cleanEnv(process.env)
     for (const key of options.unsetEnv ?? []) delete env[key]
-    const pty = this.spawn(file, args, { name: 'xterm-256color', cols, rows, cwd, env: { ...env, ...options.env } })
+    const pty = this.spawn(file, args, { name: 'xterm-256color', cols, rows, cwd, env: { ...env, ...options.env }, ...(process.platform === 'win32' ? { useConptyDll: true } : {}) })
     const info: TerminalInfo = { id, kind, title, pid: pty.pid, ...(sessionId ? { sessionId } : {}) }
     let notifyExit = () => {}
     const exited = new Promise<void>((resolve) => { notifyExit = resolve })
@@ -288,9 +288,10 @@ export class TerminalManager {
     if (!t) return Promise.resolve()
     clearTimeout(t.submitTimer)
     this.terms.delete(id)
-    // On Windows the shell owns CLI/MCP descendants. Start the tree stop while
-    // its PID is still live; node-pty's ConPTY kill itself is deferred.
-    const tree = process.platform === 'win32' && t.info.pid > 4 && !t.exitedFlag
+    // On Windows the shell owns CLI/MCP descendants. Stop its tree while the
+    // parent PID still exists, then close node-pty's ConPTY handle.
+    const treeNeeded = process.platform === 'win32' && t.info.pid > 4 && !t.exitedFlag
+    const tree = treeNeeded
       ? new Promise<void>((resolve, reject) => {
         execFile('taskkill', ['/pid', String(t.info.pid), '/T', '/F'], { windowsHide: true, timeout: 5000 }, (error) => {
           if (error && !('code' in error && error.code === 128)) reject(error)
@@ -299,9 +300,13 @@ export class TerminalManager {
       })
       : Promise.resolve()
     const errors: unknown[] = []
-    try { t.pty.kill() } catch (error) { errors.push(error) }
+    const closePty = () => { if (!t.exitedFlag) try { t.pty.kill() } catch (error) { errors.push(error) } }
+    if (!treeNeeded) closePty()
     const work = (async () => {
       try { await tree } catch (error) { errors.push(error) }
+      // taskkill and ConPTY must not terminate the same Windows shell at once:
+      // /T needs the live parent to reach children outside its console.
+      if (treeNeeded) closePty()
       let timer: NodeJS.Timeout | undefined
       // A failed tree command must not release the close barrier while the PTY
       // (and its owned shell) is still alive. Keep both failure reasons.
