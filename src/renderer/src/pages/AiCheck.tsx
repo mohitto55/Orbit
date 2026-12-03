@@ -83,7 +83,7 @@ export default function AiCheck({ refreshKey, reloadBadges, go }: PageProps) {
           return (
             <button key={c.id} className={`tree-item ${check?.id === c.id ? 'on' : ''}`} onClick={() => setSelected(c.id)}>
               {new Date(c.finishedAt).toLocaleString()} <Badge>{c.agent === 'claude' ? 'Claude' : 'Codex'}</Badge>
-              <div className="small muted">{c.error ? '실패' : `항목 ${c.findings.length}개${left ? ` · 남음 ${left}` : ''}`}</div>
+              <div className="small muted">{c.error ? '실패' : `항목 ${c.findings.length}개${left ? `, 남음 ${left}` : ''}`}</div>
             </button>
           )
         })}
@@ -102,7 +102,7 @@ export default function AiCheck({ refreshKey, reloadBadges, go }: PageProps) {
             <div className="row between">
               <h2>점검 결과</h2>
               <span className="muted small">
-                {check.since ? `${new Date(check.since).toLocaleString()} 이후` : '처음부터'} · 대화 {check.sessions.length}개 · {check.agent === 'claude' ? 'Claude Code' : 'Codex'}
+                {check.since ? `${new Date(check.since).toLocaleString()} 이후` : '처음부터'}, 대화 {check.sessions.length}개, {check.agent === 'claude' ? 'Claude Code' : 'Codex'}
               </span>
             </div>
             {check.error ? (
@@ -117,7 +117,7 @@ export default function AiCheck({ refreshKey, reloadBadges, go }: PageProps) {
                   <div>{check.summary || '요약 없음'}</div>
                 </div>
                 {check.findings.length === 0 && <Empty>도메인 문서가 실제 작업과 맞습니다. 고칠 것이 없습니다.</Empty>}
-                {pendingCount > 0 && <div className="muted small">남은 항목 {pendingCount}개 · 받아들이면 도메인 변경 요청 / 할 일 / 지식으로 넘어갑니다</div>}
+                {pendingCount > 0 && <div className="muted small">남은 항목 {pendingCount}개. 받아들이면 도메인 변경 요청 / 할 일 / 지식으로 넘어갑니다</div>}
                 <div className="findings">
                   {check.findings.map((f) => (
                     <div key={f.id} className={`finding ${f.status}`}>

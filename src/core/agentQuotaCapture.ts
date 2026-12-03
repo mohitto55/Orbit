@@ -79,8 +79,8 @@ process.stdin.on('end', () => {
     child.stdin.on('error', () => {}); child.stdin.end(input);
   } else {
     const labels = { five_hour: '5h', seven_day: '7d', spend_limit: 'spend' };
-    const text = Object.entries(windows).map(([key, value]) => labels[key] + ': ' + Math.round(value.used_percentage) + '%').join(' · ');
-    process.stdout.write(text ? 'Claude · ' + text : 'Claude');
+    const text = Object.entries(windows).map(([key, value]) => labels[key] + ': ' + Math.round(value.used_percentage) + '%').join(', ');
+    process.stdout.write(text ? 'Claude ' + text : 'Claude');
   }
 });
 `

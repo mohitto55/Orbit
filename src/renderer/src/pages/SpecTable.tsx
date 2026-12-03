@@ -158,9 +158,9 @@ export default function SpecTable({ domain, refreshKey, onChanged }: { domain: D
     for (const s of ruleSpecs) {
       for (const f of s.features) {
         const dn = (domains ?? []).find((d) => d.id === s.domainId)?.title ?? ''
-        if (f.id === id) return `${dn} · ${f.name}`
+        if (f.id === id) return `${dn} ${f.name}`
         const a = f.acs.find((x) => x.id === id)
-        if (a) return `${dn} · ${f.name} AC${a.num}`
+        if (a) return `${dn} ${f.name} AC${a.num}`
       }
     }
     return null
@@ -173,7 +173,7 @@ export default function SpecTable({ domain, refreshKey, onChanged }: { domain: D
     <div>
       <div className="row between">
         <div className="muted small">
-          {spec.id} · v{spec.version} · 기준: {spec.basedOn.map((b) => `${b.ref} v${b.version}`).join(', ')}
+          {spec.id} v{spec.version}, 기준: {spec.basedOn.map((b) => `${b.ref} v${b.version}`).join(', ')}
         </div>
         <button className="small ghost" onClick={() => setShowHistory((s) => !s)}>
           {showHistory ? '표 보기' : '변경 이력'}
@@ -213,7 +213,7 @@ export default function SpecTable({ domain, refreshKey, onChanged }: { domain: D
           <div className="row">
             <input type="search" aria-label="명세 내 기능 검색" placeholder="기능명·ID·목적·수용 기준 검색" value={query} onChange={(e) => setQuery(e.target.value)} />
             <span className="small muted" role="status">{visible.length} / {rows.length}개</span>
-            <span className="small muted">⠿ 손잡이를 끌어 순서 변경 · 표 저장으로 적용</span>
+            <span className="small muted">⠿ 손잡이를 끌어 순서를 바꾸고 표 저장으로 적용</span>
           </div>
           <table className="table spec">
             <thead>
@@ -235,7 +235,7 @@ export default function SpecTable({ domain, refreshKey, onChanged }: { domain: D
                   <tr key={f.id} data-feature-id={f.id} className={`${f.status === '폐기' ? 'dim' : ''}${dropClass({ featureId: f.id })}`} {...dropProps({ featureId: f.id })}>
                     <td><input type="checkbox" aria-label={`${f.name} 실행 대상 선택`} checked={selected.includes(f.id)} onChange={(e) => setSelected(e.target.checked ? [...selected, f.id] : selected.filter((id) => id !== f.id))} /></td>
                     <td className="mono small"><div className="spec-row-id">
-                      <button type="button" className="spec-drag-handle" aria-label={`${f.id} 순서 변경`} title="끌어서 기능 순서 변경 · Alt+↑/↓" {...handleProps({ featureId: f.id })}>⠿</button>
+                      <button type="button" className="spec-drag-handle" aria-label={`${f.id} 순서 변경`} title="끌어서 기능 순서를 바꾸거나 Alt+↑/↓" {...handleProps({ featureId: f.id })}>⠿</button>
                       <span>{f.id}</span>
                     </div></td>
                     <td>
@@ -259,7 +259,7 @@ export default function SpecTable({ domain, refreshKey, onChanged }: { domain: D
                         const st = a.num > 0 ? status?.acStatus[a.id] : undefined
                         return (
                           <div key={a.id} data-ac-id={a.id} className={`ac${dropClass({ featureId: f.id, acId: a.id })}`} {...dropProps({ featureId: f.id, acId: a.id })}>
-                            <button type="button" className="spec-drag-handle" aria-label={`${f.id} AC${a.num || '+'} 순서 변경`} title="끌어서 수용 기준 순서 변경 · Alt+↑/↓" {...handleProps({ featureId: f.id, acId: a.id })}>⠿</button>
+                            <button type="button" className="spec-drag-handle" aria-label={`${f.id} AC${a.num || '+'} 순서 변경`} title="끌어서 수용 기준 순서를 바꾸거나 Alt+↑/↓" {...handleProps({ featureId: f.id, acId: a.id })}>⠿</button>
                             <span className="mono small">AC{a.num || '+'}</span>
                             <textarea
                               rows={1}

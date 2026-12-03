@@ -124,7 +124,7 @@ class MarkdownBlock extends WidgetType {
       img.addEventListener('error', () => {
         const message = document.createElement('span')
         message.className = 'cm-md-image-error'
-        message.textContent = `이미지를 불러올 수 없습니다${img.alt ? ` (${img.alt})` : ''} · 클릭해서 경로 수정`
+        message.textContent = `이미지를 불러올 수 없습니다${img.alt ? ` (${img.alt})` : ''}. 클릭해서 경로를 고치세요`
         frame.replaceWith(message)
         view.requestMeasure()
       }, { once: true })

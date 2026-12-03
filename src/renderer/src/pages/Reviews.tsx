@@ -115,7 +115,7 @@ function ImpactReviews({ refreshKey, reloadBadges, go }: PageProps) {
               </div>
               {last && (
                 <div className="small muted">
-                  ← {title(last.target)} v{last.from}→v{last.to}
+                  {title(last.target)} v{last.from}에서 v{last.to}로
                   {cs.length > 1 && ` 외 ${cs.length - 1}건`}
                 </div>
               )}
@@ -140,10 +140,10 @@ function ImpactReviews({ refreshKey, reloadBadges, go }: PageProps) {
             {/* 원인 → 영향 */}
             <div className="flow">
               <div className="flow-box cause">
-                <div className="small muted">바뀐 문서 · {KIND[docs[change.target]?.kind] ?? '문서'}</div>
+                <div className="small muted">바뀐 문서 ({KIND[docs[change.target]?.kind] ?? '문서'})</div>
                 <b>{title(change.target)}</b>
                 <div>
-                  v{change.from} → v{change.to} <Badge kind={change.size}>{change.size === 'major' ? '큰 변경' : '작은 변경'}</Badge>
+                  v{change.from}에서 v{change.to}로 <Badge kind={change.size}>{change.size === 'major' ? '큰 변경' : '작은 변경'}</Badge>
                 </div>
                 <div className="flow-summary">{change.summary}</div>
                 <div className="row"><RunButton sources={[{ kind: 'change', id: change.id, title: change.summary }]} /><SourceRuns source={{ kind: 'change', id: change.id, title: change.summary }} /></div>
@@ -161,11 +161,11 @@ function ImpactReviews({ refreshKey, reloadBadges, go }: PageProps) {
                 <span className="arrow">→</span>
               </div>
               <div className="flow-box target">
-                <div className="small muted">확인할 문서 · {LAYER[cur.item.layer]}</div>
+                <div className="small muted">확인할 문서 ({LAYER[cur.item.layer]})</div>
                 <b>{targetLabel(cur.item.layer, cur.item.target)}</b>
                 <div className="small">
                   {basis(cur.item.target, change.target)
-                    ? `${title(change.target)} ${basis(cur.item.target, change.target)}을 기준으로 작성됨 → 지금은 v${docs[change.target]?.version}`
+                    ? `${title(change.target)} ${basis(cur.item.target, change.target)}을 기준으로 작성됨, 지금은 v${docs[change.target]?.version}`
                     : cur.item.layer === 'test'
                       ? '이 수용 기준이 바뀌어, 연결된 테스트가 옛 기준으로 통과하고 있을 수 있음'
                       : '기준 관계로 연결됨'}
@@ -220,14 +220,14 @@ function ImpactReviews({ refreshKey, reloadBadges, go }: PageProps) {
             <div className="decision">
               <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="메모 (선택)" />
               <button className="primary" onClick={() => decideItem('unchanged')}>
-                확인 완료 · 기준을 v{docs[change.target]?.version}로
+                확인 완료, 기준을 v{docs[change.target]?.version}로
               </button>
               {cur.item.layer === 'test' ? (
                 <button onClick={() => decideItem('modify')}>테스트 고칠 할 일 만들기</button>
               ) : (
                 <button onClick={() => go('domains', `${docs[cur.item.target]?.domainId ?? ''}#${cur.item.layer}`)}>문서 열어서 고치기</button>
               )}
-              <button onClick={() => decideItem('defer')}>나중에 · 할 일로 남기기</button>
+              <button onClick={() => decideItem('defer')}>나중에 할 일로 남기기</button>
             </div>
           </>
         ) : (

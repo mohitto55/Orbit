@@ -18,7 +18,7 @@ const TAB_DRAG_TYPE = 'application/x-orbit-terminal'
 const GROUP_DRAG_TYPE = 'application/x-orbit-terminal-group'
 type DragItem = { kind: 'tab' | 'group'; id: string }
 type DropTarget = DragItem & { position: TerminalOrderPosition | 'inside' }
-const ACTIVITY_LABEL: Record<TerminalActivity, string> = { idle: '기본 상태', working: '작업 중', completed: '작업 완료 · 미확인' }
+const ACTIVITY_LABEL: Record<TerminalActivity, string> = { idle: '기본 상태', working: '작업 중', completed: '작업 완료 (미확인)' }
 
 function mergeActivity<T extends TerminalInfo>(info: T, previous?: TerminalInfo): T {
   return (previous?.activityRevision ?? 0) > (info.activityRevision ?? 0)
@@ -469,7 +469,7 @@ export default function Terminals({ visible, focus, onGraphs }: { visible: boole
               onDragOver={(event) => dragOver(event, 'group', group.id)} onDragLeave={dragLeave} onDrop={(event) => drop(event, 'group', group.id)}>
               <button className={`term-group ${activeGroup === group.id ? 'on' : ''}`} aria-pressed={activeGroup === group.id} aria-label={`${group.title} 그룹, 터미널 ${count}개`} disabled={busy}
                 onClick={() => void changeLayout(() => api.termSelectGroup(group.id))}
-                title={custom ? '드래그로 그룹 순서 변경 · 탭을 놓아 이 그룹으로 이동' : group.id === 'all' ? '모든 터미널 보기' : '탭을 놓아 미분류로 이동'}>
+                title={custom ? '드래그로 그룹 순서를 바꾸거나 탭을 놓아 이 그룹으로 이동' : group.id === 'all' ? '모든 터미널 보기' : '탭을 놓아 미분류로 이동'}>
                 <span>{group.title}</span><span className="term-group-count">{count}</span>
               </button>
               {custom && <button className="icon term-group-rename" disabled={busy} aria-label={`${group.title} 그룹 이름 변경`} title="그룹 이름 변경"
@@ -483,11 +483,11 @@ export default function Terminals({ visible, focus, onGraphs }: { visible: boole
         </div>}
       </div>
       <div className="term-group-tools">
-        {activeAccount && <span className="small" title={activeAccount.configDir}>현재 세션: {activeAccount.observation?.email ?? activeAccount.label} · {remainingQuota(activeAccount)}</span>}
+        {activeAccount && <span className="small" title={activeAccount.configDir}>현재 세션: {activeAccount.observation?.email ?? activeAccount.label} ({remainingQuota(activeAccount)})</span>}
         {activeTab && activeTab.kind !== 'shell' && <button disabled={busy || !otherAccounts.length} title={otherAccounts.length ? '기존 대화를 유지하고 다른 계정으로 새 대화를 시작합니다' : '사용 가능한 다른 계정을 먼저 등록하세요'} onClick={() => setSwitching({ sourceId: activeTab.id, kind: activeTab.kind as AgentProvider, targetId: otherAccounts[0].id })}>새 계정으로 새 터미널</button>}
         <span className="small muted">탭·그룹을 끌어 정리하세요. 사진·파일은 아래 터미널에 놓아 추가할 수 있습니다.</span>
         {activeTab && activeTab.kind !== 'shell' && <button disabled={busy} aria-label="세션 모델·Effort 설정" onClick={() => setConfiguring({ id: activeTab.id, title: activeTab.title, kind: activeTab.kind as 'claude' | 'codex', value: { model: activeTab.model, effort: activeTab.effort } })}>
-          Model: {activeTab.model ?? '기본값'} · Effort: {activeTab.effort ?? '기본값'}
+          Model: {activeTab.model ?? '기본값'}, Effort: {activeTab.effort ?? '기본값'}
         </button>}
         {activeTab && <label className="small">선택한 터미널의 그룹
           <select aria-label="선택한 터미널의 그룹" value={activeTab.groupId ?? ''} disabled={busy} onChange={(event) => void changeLayout(() => api.termMoveToGroup(activeTab.id, event.target.value || null))}>
@@ -531,7 +531,7 @@ export default function Terminals({ visible, focus, onGraphs }: { visible: boole
           </form>
         </Modal>
       )}
-      {configuring && <Modal title={`${configuring.title} · Model / Effort`} onClose={() => { if (!updating) setConfiguring(null) }}>
+      {configuring && <Modal title={`${configuring.title} Model과 Effort`} onClose={() => { if (!updating) setConfiguring(null) }}>
         <form onSubmit={(event) => { event.preventDefault(); void saveAgentOptions() }}>
           <AgentOptionsFields kind={configuring.kind} value={configuring.value} disabled={updating} onChange={(patch) => setConfiguring({ ...configuring, value: { ...configuring.value, ...patch } })} />
           {tabs.find((tab) => tab.id === configuring.id)?.activity === 'working' && <p className="small muted">현재 작업이 끝나면 설정을 적용할 수 있습니다.</p>}
@@ -541,11 +541,11 @@ export default function Terminals({ visible, focus, onGraphs }: { visible: boole
       {switching && <Modal title="새 계정으로 새 터미널" onClose={() => { if (!opening) setSwitching(null) }}>
         <p>기존 대화와 터미널은 그대로 유지합니다. 선택한 계정으로 새 대화를 시작합니다.</p>
         <div className="field"><label htmlFor="new-terminal-account">새 터미널 계정</label><select id="new-terminal-account" value={switching.targetId} disabled={opening} onChange={(event) => setSwitching({ ...switching, targetId: event.target.value })}>
-          {!targetAccount && <option value={switching.targetId} disabled>등록 해제된 계정 · 다른 계정을 선택하세요</option>}
-          {accounts.filter((row) => row.provider === switching.kind && row.id !== (tabs.find((tab) => tab.id === switching.sourceId)?.accountId ?? defaultAccountId(switching.kind))).map((row) => <option key={row.id} value={row.id} disabled={!row.enabled}>{row.label}{row.enabled ? ` · ${remainingQuota(row)}` : ' · 사용 중지'}</option>)}
+          {!targetAccount && <option value={switching.targetId} disabled>등록 해제된 계정, 다른 계정을 선택하세요</option>}
+          {accounts.filter((row) => row.provider === switching.kind && row.id !== (tabs.find((tab) => tab.id === switching.sourceId)?.accountId ?? defaultAccountId(switching.kind))).map((row) => <option key={row.id} value={row.id} disabled={!row.enabled}>{row.label}{row.enabled ? ` (${remainingQuota(row)})` : ' (사용 중지)'}</option>)}
         </select></div>
         {!targetAccount && <p role="alert">선택한 계정이 등록 해제되었습니다. 다른 계정을 선택하세요.</p>}
-        {targetBlock && <p role="alert">새 작업 실행 보류: {targetBlock.message}{targetBlock.retryAt ? ` · 다시 시도: ${new Date(targetBlock.retryAt).toLocaleString()}` : ''}. 계정·사용량에서 로그인하거나 사용량을 새로고침할 수 있습니다.</p>}
+        {targetBlock && <p role="alert">새 작업 실행 보류: {targetBlock.message}{targetBlock.retryAt ? ` (다시 시도: ${new Date(targetBlock.retryAt).toLocaleString()})` : ''}. 계정·사용량에서 로그인하거나 사용량을 새로고침할 수 있습니다.</p>}
         <div className="row end"><button disabled={opening} onClick={() => setSwitching(null)}>취소</button><button className="primary" disabled={opening || !targetAccount || !!targetBlock} onClick={() => void openUnderOtherAccount()}>{opening ? '여는 중…' : '새 터미널 열기'}</button></div>
       </Modal>}
     </div>

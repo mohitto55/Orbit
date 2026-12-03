@@ -78,9 +78,9 @@ function DesignEditor({ design, onSaved }: { design: DesignWithStale; onSaved: (
     <div className="editor grow">
       <div className="row between">
         <div className="muted small">
-          {design.id} · v{design.version}
-          {design.basedOn.length > 0 && ` · 기준: ${design.basedOn.map((b) => `${b.feature} (${b.ref} v${b.version})`).join(', ')}`}
-          {design.refs.length > 0 && ` · 참조: ${design.refs.map((r) => r.section).join(', ')}`}
+          {design.id} v{design.version}
+          {design.basedOn.length > 0 && `, 기준: ${design.basedOn.map((b) => `${b.feature} (${b.ref} v${b.version})`).join(', ')}`}
+          {design.refs.length > 0 && `, 참조: ${design.refs.map((r) => r.section).join(', ')}`}
         </div>
         <button className="small ghost" onClick={() => setHistory((h) => !h)}>
           {history ? '편집' : '변경 이력'}

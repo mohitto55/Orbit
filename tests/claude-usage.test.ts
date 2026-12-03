@@ -38,5 +38,5 @@ it('권한 오류와 429 응답에서 토큰·서버 본문을 노출하지 않�
 })
 
 it('사용량 미제공·잘못된 수치와 실제 0%를 구분한다', () => {
-  expect(parseClaudeUsage({ five_hour: { utilization: null }, seven_day: { utilization: 0 }, seven_day_opus: { utilization: -1 }, seven_day_sonnet: { utilization: 130 } })).toEqual([{ id: 'seven_day', label: '7일', usedPercent: 0 }, { id: 'seven_day_sonnet', label: 'Sonnet · 7일', usedPercent: 100 }])
+  expect(parseClaudeUsage({ five_hour: { utilization: null }, seven_day: { utilization: 0 }, seven_day_opus: { utilization: -1 }, seven_day_sonnet: { utilization: 130 } })).toEqual([{ id: 'seven_day', label: '7일', usedPercent: 0 }, { id: 'seven_day_sonnet', label: 'Sonnet 7일', usedPercent: 100 }])
 })

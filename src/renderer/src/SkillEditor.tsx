@@ -37,7 +37,7 @@ export function SkillEditor({ skill, canAdd, onClose, onSaved }: { skill?: Skill
     <div className="field"><label htmlFor="skill-name">스킬 이름</label><input id="skill-name" value={name} disabled={busy || !!skill} placeholder="review-feature" onChange={(e) => setName(e.target.value)} />
       <span className="small muted">{skill ? '기존 노드와의 연결을 유지하기 위해 이름은 고정됩니다.' : '영문 소문자·숫자·하이픈, 최대 64자'}</span>
     </div>
-    <div className="field"><label htmlFor="skill-scope">사용 범위</label><select id="skill-scope" value={scope} disabled={busy || !!skill} onChange={(e) => setScope(e.target.value as Skill['scope'])}><option value="project">이 프로젝트</option><option value="user">모든 프로젝트 · 내 스킬</option></select></div>
+    <div className="field"><label htmlFor="skill-scope">사용 범위</label><select id="skill-scope" value={scope} disabled={busy || !!skill} onChange={(e) => setScope(e.target.value as Skill['scope'])}><option value="project">이 프로젝트</option><option value="user">모든 프로젝트 (내 스킬)</option></select></div>
     <div className="field"><label htmlFor="skill-location">저장 위치</label><select id="skill-location" value={location} disabled={busy || !!skill} onChange={(e) => setLocation(e.target.value as SkillLocation)}>{SKILL_LOCATIONS.map((value) => <option key={value} value={value}>{SKILL_LOCATION_LABELS[value]} (.{value}/skills)</option>)}</select>
       {skill && <span className="small muted">{skill.file}</span>}
     </div>

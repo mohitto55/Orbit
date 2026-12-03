@@ -234,7 +234,7 @@ describe('작업 그래프 세션 재사용', () => {
       const state = await api.termState()
       expect(state.tabs).toHaveLength(1)
       expect(state.tabs[0].sessionId).toBe(session)
-      expect(state.tabs[0].title).toBe(`${kind === 'claude' ? 'Claude Code' : 'Codex'} · 결제 검토`)
+      expect(state.tabs[0].title).toBe(`${kind === 'claude' ? 'Claude Code' : 'Codex'} 결제 검토`)
       expect(launchText(ptys[0])).toContain(kind === 'claude' ? `claude --resume ${session}` : `codex resume ${session}`)
       expect(vi.mocked(ptys[0].write).mock.calls.filter(([input]) => input.includes('기존 대화에 보내는 작업'))).toHaveLength(1)
       const running = api.pipelineRuns().find((r) => r.nodes.work.status === 'running')!

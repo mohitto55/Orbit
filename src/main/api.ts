@@ -112,7 +112,7 @@ export function createApi(deps: ApiDeps) {
       const chosen = kind !== 'shell' ? await accounts.resolve(kind, accountId) : undefined
       const settings = await ws.readSettings(c)
       const workspace = await terms()
-      const title = (tabTitle || `${{ shell: '터미널', claude: 'Claude Code', codex: 'Codex' }[kind]} · ${label}`).slice(0, 100)
+      const title = (tabTitle || `${{ shell: '터미널', claude: 'Claude Code', codex: 'Codex' }[kind]} ${label}`).slice(0, 100)
       const open = (account?: AgentAccount) => {
         if (ctx !== c || revision !== projectRevision || shuttingDown) throw new Error('프로젝트가 변경되었습니다')
         return workspace.open(kind, settings, { title, resume: session, model, ...(account ? { accountId: account.id, accountHome: account.builtin ? undefined : account.configDir } : {}) })
@@ -509,7 +509,7 @@ export function createApi(deps: ApiDeps) {
         for (const f of s.features) for (const a of f.acs) out[`test:${a.id}`] = { kind: 'spec', title: `${base} › ${a.id}`, version: s.version, domainId: s.domainId, basedOn: [] }
       }
       for (const d of designs) {
-        const title = d.system ? '시스템 공통 설계' : `${pathOfFolder(d.folder)} › 설계 · ${d.title}`
+        const title = d.system ? '시스템 공통 설계' : `${pathOfFolder(d.folder)} › 설계: ${d.title}`
         out[d.id] = { kind: 'design', title, version: d.version, domainId: domains.find((x) => x.folder === d.folder)?.id, basedOn: [...d.basedOn, ...d.refs.map((r) => ({ ref: r.ref, version: r.version ?? 0, feature: r.section }))] }
       }
       return out

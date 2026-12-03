@@ -124,7 +124,7 @@ export default function Verification({ refreshKey, reloadBadges, go }: PageProps
             <ul>
               {invalid.map((l, i) => (
                 <li key={i}>
-                  {l.acId} — {l.file}:{l.line}
+                  {l.acId} ({l.file}:{l.line})
                 </li>
               ))}
             </ul>
@@ -143,7 +143,7 @@ function SpecAcs({ spec, status, links, onTask, go }: { spec: Spec; status: Reco
   const domainName = spec.title.replace(/\s*(기능|규칙) 명세$/, '')
   const makeTask = async (f: Spec['features'][number], a: Spec['features'][number]['acs'][number], type: 'test' | 'bug') => {
     const tests = links.filter((x) => x.acId === a.id).map((x) => `- \`${x.file}:${x.line}\``)
-    const title = `${f.name}(${domainName}) ${type === 'test' ? '테스트 추가' : '실패한 테스트 고치기'} — ${a.text}`
+    const title = `${f.name}(${domainName}) ${type === 'test' ? '테스트 추가' : '실패한 테스트 고치기'}: ${a.text}`
     const body = [
       `- **기능**: ${domainName} › ${f.name} (${f.id})`,
       f.purpose ? `- **목적**: ${f.purpose}` : undefined,
@@ -182,7 +182,7 @@ function SpecAcs({ spec, status, links, onTask, go }: { spec: Spec; status: Reco
                   {a.id}
                 </td>
                 <td>
-                  <span className="muted small">{f.name} · </span>
+                  <span className="muted small">{f.name} </span>
                   {a.text}
                   {l.length > 0 && <div className="small muted">{l.map((x) => `${x.file}:${x.line}`).join(', ')}</div>}
                 </td>

@@ -33,7 +33,7 @@ export class AgentAccountStore {
   }
 
   private defaults(): AgentAccount[] {
-    return AGENT_PROVIDERS.map((provider) => ({ id: defaultAccountId(provider), provider, label: `${AGENT_LABELS[provider]} · 기본 계정`, configDir: path.resolve(provider === 'codex' ? process.env.CODEX_HOME || path.join(os.homedir(), '.codex') : process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')), builtin: true, enabled: true, minimumRemainingPercent: 0, blockWhenUnknown: false }))
+    return AGENT_PROVIDERS.map((provider) => ({ id: defaultAccountId(provider), provider, label: `${AGENT_LABELS[provider]} 기본 계정`, configDir: path.resolve(provider === 'codex' ? process.env.CODEX_HOME || path.join(os.homedir(), '.codex') : process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')), builtin: true, enabled: true, minimumRemainingPercent: 0, blockWhenUnknown: false }))
   }
 
   private load(): Promise<void> {

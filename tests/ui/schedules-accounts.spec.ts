@@ -191,7 +191,7 @@ test('기본 계정 변경에서 취소·기존 세션 유지·새 세션 시작
   await runningCli(path.join(orbit.directory, 'account-a'))
 
   await orbit.page.locator('nav').getByRole('button', { name: '계정·사용량', exact: true }).click()
-  await orbit.page.getByRole('article', { name: 'Codex · 기본 계정' }).getByRole('button', { name: '이 계정으로 전환' }).click()
+  await orbit.page.getByRole('article', { name: 'Codex 기본 계정' }).getByRole('button', { name: '이 계정으로 전환' }).click()
   await expect(dialog).toContainText('계정 A 계정으로 계속 실행됩니다')
   await dialog.getByRole('button', { name: '새 계정으로 새 세션 시작' }).click()
   await expect(orbit.page.locator('nav').getByRole('button', { name: '터미널', exact: true })).toHaveClass(/on/)
@@ -319,7 +319,7 @@ test.describe('저장된 사용량', () => {
 test.use({ accountState: async ({}, use: (state: unknown) => Promise<void>) => { await use({ version: 1, accounts: [], observations: { 'default-codex': { checkedAt: new Date().toISOString(), quotaCheckedAt: new Date().toISOString(), loggedIn: true, email: 'qa@example.test', plan: 'pro', windows: [{ id: 'week', label: '7일', usedPercent: 95, resetsAt: new Date(Date.now() + 3600_000).toISOString() }] } } }) } })
 test('잔여 쿼터와 초기화 시각을 표시하고 정책 변경을 즉시 반영한다', async ({ orbit }) => {
   await openAccounts(orbit)
-  const card = orbit.page.getByRole('article', { name: 'Codex · 기본 계정', exact: true })
+  const card = orbit.page.getByRole('article', { name: 'Codex 기본 계정', exact: true })
   await expect(card).toContainText('잔여 5%'); await expect(card).toContainText('초기화:')
   await card.getByRole('button', { name: '계정 설정', exact: true }).click()
   await orbit.page.getByLabel('이 잔여량 이하이면 새 실행 보류 (%)').fill('10')

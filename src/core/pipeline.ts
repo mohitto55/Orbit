@@ -102,7 +102,7 @@ export interface PipeNode {
   session?: string
   /** 이 작업을 실행할 모델. 비우면 기존 세션/CLI 설정을 유지한다. */
   model?: string
-  /** 새 탭으로 실행할 때 위 탭에 보일 이름. 비우면 "종류 · 노드 이름". */
+  /** 새 탭으로 실행할 때 위 탭에 보일 이름. 비우면 "종류 노드 이름". */
   tabTitle?: string
   /** 같은 실행에서 직접 메시지를 주고받을 에이전트 노드. 실행 순서와는 별개다. */
   peers?: string[]
@@ -470,7 +470,7 @@ export function taskText(t: { id: string; title: string; body: string }): string
 
 /** 데이터 노드가 내보내는 글. 리스트는 항목을 빈 줄로 이어 한 번에 내보낸다. 실행 노드면 그 결과가 들어갈 자리 */
 export function dataValue(p: Graph, id: string, env: Env = {}, seen: string[] = []): string {
-  if (seen.includes(id)) throw new Error(`데이터 선이 고리를 이룹니다: ${[...seen, id].join(' → ')}`)
+  if (seen.includes(id)) throw new Error(`데이터 선이 고리를 이룹니다: ${[...seen, id].join(', ')}`)
   const n = byId(p, id)
   if (!n) return ''
   if (n.kind === 'boolean' || n.kind === 'number') {
@@ -543,7 +543,7 @@ export function dataItems(p: Graph, id: string, env: Env = {}, seen: string[] = 
   if (!n) return []
   if (n.kind === 'spec') return specTarget(n, env).spec?.features.map(featureText) ?? []
   if (n.kind !== 'list') return [dataValue(p, id, env, seen)]
-  if (seen.includes(id)) throw new Error(`데이터 선이 고리를 이룹니다: ${[...seen, id].join(' → ')}`)
+  if (seen.includes(id)) throw new Error(`데이터 선이 고리를 이룹니다: ${[...seen, id].join(', ')}`)
   const from = incomingData(p, id)
   const items = from.length ? from.flatMap((e) => edgeItems(p, e, env, [...seen, id])) : (n.items ?? []).map((x) => resolveInputs(x, p, env, [...seen, id]))
   return items.filter((t) => t.trim())
@@ -1097,7 +1097,7 @@ export function pipelineProblems(p: Graph, env: Env = {}, opts: { requireStart?:
     out.push(hasStart ? '시작 노드에 이어진 실행 노드가 없습니다. 시작의 ▶ 핀을 끌어 다음 노드에 이으세요' : '실행할 노드(Claude·Codex·셸·함수 호출·할 일 완료)가 없습니다')
   for (const e of p.edges) {
     const why = edgeProblem(p, e.from, e.to, e.pin, env, e)
-    if (why) out.push(`${name(e.from)} → ${name(e.to)}: ${why}`)
+    if (why) out.push(`${name(e.from)}에서 ${name(e.to)}까지: ${why}`)
   }
   if (cyclic({ nodes: p.nodes, edges: execEdges(p) })) out.push('실행 선이 고리를 이룹니다 (끝나지 않는 순환)')
   for (const n of p.nodes) {
@@ -1466,7 +1466,7 @@ export class PipelineRunner {
       let needsReady = false
       const limit = run.options.maxConcurrent
       if (limit && [...this.runs.values()].filter((r) => r.groupId === run.groupId).flatMap((r) => Object.values(r.nodes)).filter((s) => s !== st && ['claude', 'codex', 'shell'].includes(s.kind ?? '') && (s.status === 'running' || s.status === 'starting')).length >= limit) {
-        wait(`동시 실행 한도 ${limit}개 · 실행 중인 작업 대기`)
+        wait(`동시 실행 한도 ${limit}개, 실행 중인 작업 대기`)
         return
       }
       const from = continueFrom(run.pipe, node, (n) => run.nodes[n.id].status === 'done')
@@ -1667,11 +1667,11 @@ export class PipelineRunner {
     run.finished = new Date(this.now()).toISOString()
     for (const [termId, o] of this.owner) if (o.runId === runId) {
       try { this.deps.endOutputCapture?.(termId) }
-      catch (error) { run.message = `중지됨 · 응답 수집 정리 실패: ${error instanceof Error ? error.message : String(error)}` }
+      catch (error) { run.message = `중지했지만 응답 수집 정리 실패: ${error instanceof Error ? error.message : String(error)}` }
       try {
         if (this.deps.interrupt) this.deps.interrupt(termId)
         else this.owner.delete(termId)
-      } catch (error) { run.message = `중지됨 · 터미널 중단 신호 전달 실패: ${error instanceof Error ? error.message : String(error)}` }
+      } catch (error) { run.message = `중지했지만 터미널 중단 신호 전달 실패: ${error instanceof Error ? error.message : String(error)}` }
     }
     for (const st of Object.values(run.nodes)) if (st.status === 'waiting' || st.status === 'starting' || st.status === 'running') st.status = 'skipped'
     const state = this.publish(run)

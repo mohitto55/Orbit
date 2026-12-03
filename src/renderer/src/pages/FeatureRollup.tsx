@@ -24,8 +24,8 @@ export default function SpecSummary({ domainId, domains, specs, statuses, active
   for (const s of specs) {
     const dn = domains.find((d) => d.id === s.domainId)?.title ?? ''
     for (const f of s.features) {
-      owner.set(f.id, { domainId: s.domainId, specId: s.id, label: `${dn} · ${f.name}`, text: f.purpose })
-      for (const a of f.acs) owner.set(a.id, { domainId: s.domainId, specId: s.id, label: `${dn} · ${f.name} AC${a.num}`, text: a.text })
+      owner.set(f.id, { domainId: s.domainId, specId: s.id, label: `${dn} ${f.name}`, text: f.purpose })
+      for (const a of f.acs) owner.set(a.id, { domainId: s.domainId, specId: s.id, label: `${dn} ${f.name} AC${a.num}`, text: a.text })
     }
   }
   const st = statuses[spec.id] ?? {}
@@ -53,7 +53,7 @@ export default function SpecSummary({ domainId, domains, specs, statuses, active
             {!on && uses.length > 0 && (
               <div className="rollup-uses small muted">
                 {uses.map((u) => (
-                  <span key={u.id}>→ {u.label}</span>
+                  <span key={u.id}>{u.label} 사용</span>
                 ))}
               </div>
             )}
@@ -86,7 +86,7 @@ export default function SpecSummary({ domainId, domains, specs, statuses, active
                   </>
                 )}
                 <div className="muted rollup-meta">
-                  {f.status} · <span className="mono">{f.id}</span>
+                  {f.status} <span className="mono">{f.id}</span>
                 </div>
               </div>
             )}

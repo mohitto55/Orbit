@@ -32,7 +32,7 @@ async function tokenFor(account: AgentAccount): Promise<string | undefined> {
 
 export function parseClaudeUsage(value: unknown): QuotaWindow[] {
   const data = object(value), windows: QuotaWindow[] = []
-  const labels: Record<string, string> = { five_hour: '5시간', seven_day: '7일', seven_day_opus: 'Opus · 7일', seven_day_sonnet: 'Sonnet · 7일', seven_day_fable: 'Fable · 7일' }
+  const labels: Record<string, string> = { five_hour: '5시간', seven_day: '7일', seven_day_opus: 'Opus 7일', seven_day_sonnet: 'Sonnet 7일', seven_day_fable: 'Fable 7일' }
   for (const [id, label] of Object.entries(labels)) {
     const row = object(data[id]), percent = row.utilization
     if (typeof percent !== 'number' || !Number.isFinite(percent) || percent < 0) continue

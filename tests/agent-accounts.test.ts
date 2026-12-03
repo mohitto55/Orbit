@@ -224,7 +224,7 @@ it('새 Claude 프로필의 첫 로그아웃 조회 후 새 세션 상태 표시
 
 it('CLI JSON에서 계정·쿼터 필드만 읽고 0%와 null을 구분한다', () => {
   const response = parseCodexAccount({ account: { type: 'chatgpt', email: 'test@example.test', planType: 'pro', accessToken: 'do-not-copy' } }, { ordinaryUsageAllowed: true, rateLimits: { primary: { usedPercent: 0, windowDurationMins: 300, resetsAt: 2000000000 }, secondary: null } })
-  expect(response.windows).toMatchObject([{ usedPercent: 0, label: 'codex · 5시간' }])
+  expect(response.windows).toMatchObject([{ usedPercent: 0, label: 'codex 5시간' }])
   expect(JSON.stringify(response)).not.toContain('do-not-copy')
   expect(parseCodexAccount({ account: null }, undefined)).toMatchObject({ loggedIn: false, windows: [] })
   // 직접 지정한 모델 공급자는 OpenAI 로그인이 필요 없다 (codex app-server가 requiresOpenaiAuth: false로 알린다)

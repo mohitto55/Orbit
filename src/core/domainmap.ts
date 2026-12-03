@@ -70,7 +70,7 @@ export function buildDomainMapFrom(domains: Domain[], featureCount: Record<strin
     for (const c of d.model) {
       for (const r of c.relations) {
         const hit = resolveConcept(r.to, d.id, concepts)
-        if (hit && hit.domainId !== d.id) add(d.id, hit.domainId, 'concept', r.type, `${c.name} → ${hit.name}`)
+        if (hit && hit.domainId !== d.id) add(d.id, hit.domainId, 'concept', r.type, `${c.name}에서 ${hit.name}`)
       }
     }
     for (const m of withoutModel(d.content).matchAll(WIKI_RE)) {

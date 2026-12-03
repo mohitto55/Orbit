@@ -69,15 +69,15 @@ export default function Requests({ refreshKey, reloadBadges, go, focus }: PagePr
           <button key={r.id} className={`tree-item review-item ${cur?.id === r.id ? 'on' : ''} ${r.status !== 'pending' ? 'dim' : ''}`} onClick={() => setSel(r.id)}>
             <div>{requestTitle(r).slice(0, 60)}</div>
             <div className="small muted">
-              → {domainTitle(r.domain)} · {sourceLabel(r.source)}
+              {domainTitle(r.domain)} ({sourceLabel(r.source)})
               {r.status === 'pending' && r.draftAt && (
                 <>
                   {' '}
                   <Badge>수정안 있음</Badge>
                 </>
               )}
-              {r.status === 'done' && ' · 반영함'}
-              {r.status === 'rejected' && ' · 반려함'}
+              {r.status === 'done' && ', 반영함'}
+              {r.status === 'rejected' && ', 반려함'}
             </div>
           </button>
         ))}
@@ -87,7 +87,7 @@ export default function Requests({ refreshKey, reloadBadges, go, focus }: PagePr
           <>
             <div className="flow">
               <div className="flow-box cause">
-                <div className="small muted">요청 · {sourceLabel(cur.source)}</div>
+                <div className="small muted">요청 ({sourceLabel(cur.source)})</div>
                 <b>{requestTitle(cur)}</b>
                 <div className="small muted">{new Date(cur.created).toLocaleString()}</div>
               </div>
@@ -114,7 +114,7 @@ export default function Requests({ refreshKey, reloadBadges, go, focus }: PagePr
                 <div className="banner">
                   <div>
                     {cur.status === 'done' ? '반영 완료로 닫은 요청입니다' : '반려한 요청입니다'}
-                    {cur.resolution && ` — ${cur.resolution}`}
+                    {cur.resolution && `: ${cur.resolution}`}
                   </div>
                 </div>
               )}
@@ -258,12 +258,12 @@ function DraftPanel({ request, onChanged, onApplied }: { request: Request; onCha
       {draft && (
         <>
           <div className="small muted">
-            {draft.agent === 'codex' ? 'Codex' : 'Claude Code'} · {new Date(draft.at).toLocaleString()} · v{draft.base} 기준
+            {draft.agent === 'codex' ? 'Codex' : 'Claude Code'}, {new Date(draft.at).toLocaleString()}, v{draft.base} 기준
           </div>
           {draft.base !== draft.currentVersion && (
             <div className="banner">
               <div>
-                수정안을 만든 뒤 도메인 문서가 바뀌었습니다 (v{draft.base} → v{draft.currentVersion}). 아래 비교는 지금 문서 기준이라, 그 사이 바뀐 내용이 지워지는 것으로 보일 수 있습니다. 다시 만드는 것이
+                수정안을 만든 뒤 도메인 문서가 바뀌었습니다 (v{draft.base}에서 v{draft.currentVersion}로). 아래 비교는 지금 문서 기준이라, 그 사이 바뀐 내용이 지워지는 것으로 보일 수 있습니다. 다시 만드는 것이
                 안전합니다.
               </div>
             </div>

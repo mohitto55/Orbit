@@ -157,7 +157,7 @@ export function ChangeDialog() {
         <label>변경 크기</label>
         <div className="seg">
           <button className={size === 'major' ? 'on' : ''} onClick={() => setSize('major')}>
-            큰 변경 <small>규칙·구조 변경 → 아래 층에 확인표시</small>
+            큰 변경 <small>규칙·구조 변경, 아래 층에 확인 표시</small>
           </button>
           <button className={size === 'minor' ? 'on' : ''} onClick={() => setSize('minor')}>
             작은 변경 <small>설명 보강, 오타</small>

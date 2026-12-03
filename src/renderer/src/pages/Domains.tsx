@@ -105,8 +105,8 @@ export default function Domains({ refreshKey, focus, reloadBadges, go }: PagePro
     {specQuery.trim() && <>
       <div className="small muted" role="status">{specs ? `명세 검색 결과 ${foundSpecs.length}개` : '명세를 불러오는 중…'}</div>
       <div className="spec-search-results">{foundSpecs.map((s) => <button key={s.id} className="spec-search-result" onClick={() => openDoc(s.domainId, 'spec')}>
-        <b>{s.title}</b><small>{domainLabel(domains, s.domainId)} · {s.id}</small>
-        <small>{s.features.filter((f) => matchesSearch(specQuery, f.id, f.name, f.purpose, ...f.acs.map((a) => `${a.id} ${a.text}`))).slice(0, 3).map((f) => f.name).join(' · ')}</small>
+        <b>{s.title}</b><small>{domainLabel(domains, s.domainId)} ({s.id})</small>
+        <small>{s.features.filter((f) => matchesSearch(specQuery, f.id, f.name, f.purpose, ...f.acs.map((a) => `${a.id} ${a.text}`))).slice(0, 3).map((f) => f.name).join(', ')}</small>
       </button>)}</div>
     </>}
   </div>
@@ -155,8 +155,8 @@ export default function Domains({ refreshKey, focus, reloadBadges, go }: PagePro
                   </b>
                 </span>
                 <span className="muted small">
-                  하위 {subs.length} · 기능 {feats}
-                  {concepts > 0 ? ` · 개념 ${concepts}` : ''}
+                  하위 {subs.length}, 기능 {feats}
+                  {concepts > 0 ? `, 개념 ${concepts}` : ''}
                 </span>
               </button>
             )
@@ -215,11 +215,11 @@ export default function Domains({ refreshKey, focus, reloadBadges, go }: PagePro
               {(Object.keys(RELATION_LABELS) as RelationKind[]).map((kind) => (
                 <span key={kind}><RelationMark kind={kind} />{RELATION_LABELS[kind]}</span>
               ))}
-              <span className="muted">◆ 소유하는 쪽 · → 참조·관계 대상</span>
+              <span className="muted">◆ 소유하는 쪽, 화살촉은 참조하는 대상</span>
             </div>
             <div className="row between small muted">
-              <span>상자: 소속 도메인 · 네모: 객체. 검색·도메인 필터는 연결된 대상도 함께 표시합니다.</span>
-              <span role="status">객체 {visibleScope.nodes.filter((n) => n.kind === 'concept').length}/{scope.nodes.filter((n) => n.kind === 'concept').length} · 관계 {visibleScope.edges.length}/{scope.edges.length}</span>
+              <span>상자는 소속 도메인, 네모는 객체입니다. 검색·도메인 필터는 연결된 대상도 함께 표시합니다.</span>
+              <span role="status">객체 {visibleScope.nodes.filter((n) => n.kind === 'concept').length}/{scope.nodes.filter((n) => n.kind === 'concept').length}, 관계 {visibleScope.edges.length}/{scope.edges.length}</span>
             </div>
             <div className="map-body">
               <div className="graph-wrap">
@@ -505,7 +505,7 @@ function RoleEditor({ domain, domains, onSaved, onWiki }: { domain: Domain; doma
           </select>
         </div>
       </div>
-      <LiveMarkdownEditor label="역할 · 용어 · 모델 · 하지 않는 것" value={content} onChange={setContent} onWiki={onWiki} documentPath={domain.file} onAttachmentBusyChange={setAttaching} />
+      <LiveMarkdownEditor label="역할, 용어, 모델, 하지 않는 것" value={content} onChange={setContent} onWiki={onWiki} documentPath={domain.file} onAttachmentBusyChange={setAttaching} />
       <div className="row between">
         <button className="danger ghost" onClick={remove}>
           삭제
@@ -540,7 +540,7 @@ export function History({ target }: { target: string }) {
           <tr key={c.id}>
             <td><input type="checkbox" aria-label={`${c.summary} 실행 대상 선택`} checked={selected.includes(c.id)} onChange={(e) => setSelected(e.target.checked ? [...selected, c.id] : selected.filter((id) => id !== c.id))} /></td>
             <td>
-              v{c.from} → v{c.to}
+              v{c.from}에서 v{c.to}로
             </td>
             <td>
               <Badge kind={c.size}>{c.size === 'major' ? '큰 변경' : '작은 변경'}</Badge>
@@ -665,11 +665,11 @@ function MapSide(props: {
       <ul className="small map-rels">
         {out.map((e) => (
           <li key={'o' + e.target}>
-            → <button className="link" onClick={() => onSelect(e.target)}>{title(e.target)}</button> {e.types.join(', ')}{' '}
+            <span className="muted">보냄</span> <button className="link" onClick={() => onSelect(e.target)}>{title(e.target)}</button> {e.types.join(', ')}{' '}
             <span className="muted">({e.via.map((v) => VIA_LABEL[v]).join('·')})</span>
             {e.details.length > 0 && <div className="muted">{e.details.join(' / ')}</div>}
             {e.via.includes('link') && (
-              <button className="link danger-link" title="직접 적은 관계 지우기" onClick={() => saveLinks(d.links.filter((l) => l.to !== e.target), `관계 삭제: → ${title(e.target)}`)}>
+              <button className="link danger-link" title="직접 적은 관계 지우기" onClick={() => saveLinks(d.links.filter((l) => l.to !== e.target), `관계 삭제: ${title(e.target)}`)}>
                 지우기
               </button>
             )}
@@ -677,7 +677,7 @@ function MapSide(props: {
         ))}
         {inc.map((e) => (
           <li key={'i' + e.source}>
-            ← <button className="link" onClick={() => onSelect(e.source)}>{title(e.source)}</button> {e.types.join(', ')}{' '}
+            <span className="muted">받음</span> <button className="link" onClick={() => onSelect(e.source)}>{title(e.source)}</button> {e.types.join(', ')}{' '}
             <span className="muted">({e.via.map((v) => VIA_LABEL[v]).join('·')})</span>
           </li>
         ))}
@@ -705,7 +705,7 @@ function MapSide(props: {
           className="small"
           disabled={!to || !type.trim()}
           onClick={() => {
-            saveLinks([...d.links.filter((l) => l.to !== to), { type: type.trim(), to }], `관계 추가: ${type.trim()} → ${title(to)}`)
+            saveLinks([...d.links.filter((l) => l.to !== to), { type: type.trim(), to }], `관계 추가: ${title(to)} (${type.trim()})`)
             setTo('')
           }}
         >
@@ -756,9 +756,9 @@ function ConceptSide({ domains, scope, nodeId, domainId, name, onOpen, onSelect 
             const target = scope.nodes.find((n) => n.id === (direction === 'outgoing' ? edge.target : edge.source))!
             const kind = relationKind(edge)
             return <button key={i} className="concept-connection" onClick={() => onSelect(target.id)}>
-              <span className="small"><RelationMark kind={kind} />{RELATION_LABELS[kind]} · {edge.label}</span>
-              <span>{direction === 'incoming' ? '← ' : '→ '}{target.label}</span>
-              <span className="small muted">{domainLabel(domains, target.domainId)}{target.domainId !== domainId ? ' · 다른 도메인' : ' · 같은 도메인'}</span>
+              <span className="small"><RelationMark kind={kind} />{RELATION_LABELS[kind]} ({edge.label})</span>
+              <span>{target.label}</span>
+              <span className="small muted">{domainLabel(domains, target.domainId)}{target.domainId !== domainId ? ' (다른 도메인)' : ' (같은 도메인)'}</span>
             </button>
           })}
         </div>
@@ -767,7 +767,7 @@ function ConceptSide({ domains, scope, nodeId, domainId, name, onOpen, onSelect 
       {c.relations.length > 0 && <details className="map-role small">
         <summary>모델에 적힌 전체 관계 ({c.relations.length})</summary>
         <div className="chips">
-          {c.relations.map((r, i) => <span key={i} className="chip small">{r.type} → {r.to}</span>)}
+          {c.relations.map((r, i) => <span key={i} className="chip small">{r.to} ({r.type})</span>)}
         </div>
       </details>}
       {c.code.length > 0 && (

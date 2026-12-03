@@ -49,7 +49,7 @@ export default function Settings({ onSaved }: PageProps & { onSaved: () => void 
 
       <h3 className="settings-section">프로젝트</h3>
       <div className="muted small">
-        {project.projectDir} · 데이터 폴더 {project.dataRoot} {project.isGit ? '' : '· git 저장소 아님'}
+        {project.projectDir}, 데이터 폴더 {project.dataRoot}{project.isGit ? '' : ' (git 저장소 아님)'}
       </div>
       <div className="field">
         <label>프로젝트 이름</label>

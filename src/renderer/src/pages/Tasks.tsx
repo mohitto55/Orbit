@@ -69,7 +69,7 @@ export default function Tasks({ refreshKey, reloadBadges, focus }: PageProps) {
 
   const setStatus = async (t: Task, status: TaskStatus) => {
     try {
-      await track(status === '완료' ? `"${t.title}" 완료` : `"${t.title}" → ${status}`, [t.file], () => api.updateTask(t.id, { status }))
+      await track(status === '완료' ? `"${t.title}" 완료` : `"${t.title}" ${status}`, [t.file], () => api.updateTask(t.id, { status }))
       if (status === '완료') setCompleting(t)
     } catch (e) {
       errorToast(e)
@@ -226,7 +226,7 @@ export default function Tasks({ refreshKey, reloadBadges, focus }: PageProps) {
                     </button>
                     <div className="small muted">
                       <span className="mono">{t.id}</span>
-                      {t.links.length > 0 && ` · ${t.links.join(', ')}`}
+                      {t.links.length > 0 && ` (${t.links.join(', ')})`}
                     </div>
                     <InlineTaskChecklist task={t} track={track} onReload={reloadTasks} />
                     <div className="row"><RunButton sources={[{ kind: 'task', id: t.id, title: t.title }]} disabled={isClosed(t)} /><SourceRuns source={{ kind: 'task', id: t.id, title: t.title }} /></div>
@@ -382,7 +382,7 @@ function TaskEditor({
   }
 
   return (
-    <Modal title={task ? `Task 수정 · ${task.id}` : inbox ? 'Inbox → Task' : '새 Task'} onClose={onClose} wide>
+    <Modal title={task ? `Task 수정 (${task.id})` : inbox ? 'Inbox를 Task로' : '새 Task'} onClose={onClose} wide>
       {inbox?.source && <div className="small muted">출처: {inbox.source}</div>}
       <div className="field">
         <label>제목</label>
@@ -564,7 +564,7 @@ function Timeline({ tasks, focus, dueIds, onOpen }: { tasks: Task[]; focus?: str
           <button onClick={() => setFrom(addDays(from, 14))}>2주 ▶</button>
         </div>
         <span className="muted small">
-          {[undated > 0 && `날짜 없는 Task ${undated}개`, outside > 0 && `이 기간 밖 ${outside}개`].filter(Boolean).join(' · ')}
+          {[undated > 0 && `날짜 없는 Task ${undated}개`, outside > 0 && `이 기간 밖 ${outside}개`].filter(Boolean).join(', ')}
         </span>
       </div>
       <div className="timeline">
@@ -604,7 +604,7 @@ function Timeline({ tasks, focus, dueIds, onOpen }: { tasks: Task[]; focus?: str
               <div
                 className={`tl-bar st-${t.status} ${dueIds.has(t.id) ? 'due' : ''} ${s < first ? 'cut-l' : ''} ${e > last ? 'cut-r' : ''}`}
                 style={{ left: 220 + a * DAY_W + 2, width: (b - a + 1) * DAY_W - 4 }}
-                title={`${t.title}\n${s} ~ ${e} · ${t.status}`}
+                title={`${t.title}\n${s} ~ ${e} (${t.status})`}
                 onClick={() => onOpen(t)}
               >
                 {t.title}

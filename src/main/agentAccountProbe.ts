@@ -32,7 +32,7 @@ export function parseCodexAccount(accountValue: unknown, quotaValue: unknown, ch
     for (const key of ['primary', 'secondary']) {
       const window = object(bucket[key]), minutes = window.windowDurationMins
       const duration = typeof minutes === 'number' && minutes > 0 ? minutes % 1440 === 0 ? `${minutes / 1440}일` : minutes % 60 === 0 ? `${minutes / 60}시간` : `${minutes}분` : key === 'primary' ? '단기 한도' : '장기 한도'
-      windows.push(...quota(`${id}:${key}`, `${shortText(bucket.limitName) ?? id} · ${duration}`, window))
+      windows.push(...quota(`${id}:${key}`, `${shortText(bucket.limitName) ?? id} ${duration}`, window))
     }
   }
   // 직접 지정한 모델 공급자(requires_openai_auth = false)는 OpenAI 로그인이 없어도 실행된다. 로그인 안 됨으로 막지 않는다.

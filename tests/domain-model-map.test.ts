@@ -117,7 +117,7 @@ describe('도메인 지도', () => {
     const map = await buildDomainMap(ctx)
     expect(map.nodes.find((n) => n.id === room.id)).toMatchObject({ parent: chat.id, concepts: 3 })
     expect(map.nodes.find((n) => n.id === chat.id)?.parent).toBeUndefined()
-    expect(map.edges).toEqual([{ source: room.id, target: item.id, types: ['요청'], via: ['concept'], details: ['트리거 → 지급 의도'] }])
+    expect(map.edges).toEqual([{ source: room.id, target: item.id, types: ['요청'], via: ['concept'], details: ['트리거에서 지급 의도'] }])
   })
 
   it('같은 상위 안에서는 직접 적은 관계와 본문의 [[도메인]] 언급도 선이 되고, 같은 방향은 하나로 합친다', async () => {

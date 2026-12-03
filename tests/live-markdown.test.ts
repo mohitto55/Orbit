@@ -163,7 +163,7 @@ it('이미지 로딩 실패도 본문을 깨뜨리지 않고 클릭해서 잘못
   const source = '![설명](missing.png)\n\n본문', view = await mount(source)
   await act(async () => host.querySelector('.md img')!.dispatchEvent(new Event('error')))
   const message = host.querySelector<HTMLElement>('.cm-md-image-error')!
-  expect(message.textContent).toContain('클릭해서 경로 수정')
+  expect(message.textContent).toContain('클릭해서 경로를 고치세요')
   await act(async () => message.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true })))
   expect(view.state.selection.main.head).toBe(0)
   expect(view.state.sliceDoc()).toBe(source)

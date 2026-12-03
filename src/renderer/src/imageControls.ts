@@ -7,7 +7,7 @@ export function addImageControls(image: HTMLImageElement, edit: (() => void) | u
   const originalWidth = image.getAttribute('width')
   if (originalWidth && /^\d+$/.test(originalWidth)) frame.style.width = `${originalWidth}px`
   image.before(frame); surface.className = 'md-image-surface'; surface.append(image); frame.append(surface); image.tabIndex = -1; image.draggable = false
-  image.title = '모서리를 끌어 크기 조절 · 더블클릭해서 크게 보기'
+  image.title = '모서리를 끌어 크기를 조절하고, 더블클릭해서 크게 보기'
   toolbar.className = 'md-image-tools'; frame.append(toolbar)
   const button = (label: string, run: () => void) => {
     const item = document.createElement('button'); item.type = 'button'; item.textContent = label

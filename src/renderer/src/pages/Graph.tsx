@@ -289,7 +289,7 @@ export default function GraphPage({ refreshKey, go }: PageProps) {
           </label>
         ))}
         <span className="muted small">
-          {mode === 'local' ? '노드를 누르면 그 주변만 보여줍니다' : '노드를 누르면 연결된 곳이 강조됩니다'} · 더블클릭: 열기 · 빈 곳 클릭: 선택 해제
+          {mode === 'local' ? '노드를 누르면 그 주변만 보여줍니다' : '노드를 누르면 연결된 곳이 강조됩니다'}. 더블클릭하면 열고, 빈 곳을 누르면 선택을 해제합니다
         </span>
       </div>
       )}
@@ -309,7 +309,7 @@ export default function GraphPage({ refreshKey, go }: PageProps) {
                   .filter((e) => e.type !== '소속')
                   .map((e, i) => (
                     <li key={i}>
-                      {e.source === info.id ? `${e.type} → ${label(e.target)}` : `${label(e.source)} —${e.type}→`}
+                      {e.source === info.id ? `${label(e.target)} (${e.type})` : `${label(e.source)}에서 (${e.type})`}
                     </li>
                   ))}
               </ul>

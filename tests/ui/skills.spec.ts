@@ -53,7 +53,7 @@ test('동명 스킬 여섯 개의 저장 위치·범위를 구분해 선택한�
   await orbit.page.getByRole('searchbox', { name: '스킬 검색' }).fill('same-name')
   await expect(orbit.page.locator('.pipe-skill-row')).toHaveCount(6)
   for (const scope of ['project', 'user'] as const) for (const location of SKILL_LOCATIONS) {
-    await orbit.page.getByRole('button', { name: `same-name ${scope === 'project' ? '프로젝트' : '내 스킬'} · ${SKILL_LOCATION_LABELS[location]}`, exact: true }).click()
+    await orbit.page.getByRole('button', { name: `same-name ${scope === 'project' ? '프로젝트' : '내 스킬'} (${SKILL_LOCATION_LABELS[location]})`, exact: true }).click()
     await expect(orbit.page.locator('.live-markdown:visible .cm-content')).toHaveText(`${scope}/${location}의 본문`)
     await orbit.page.getByRole('button', { name: '취소', exact: true }).click()
   }

@@ -60,7 +60,7 @@ export default function ModelPanel({ domain, domains, refreshKey, go, onEdit, on
       {domain.model.length === 0 ? (
         <Empty>
           {hasSection ? '모델 표가 비어 있습니다.' : '이 도메인 문서에는 모델 표가 없습니다.'} 표 형식:{' '}
-          <code>| 개념 | 종류 | 상태·행위 | 불변식 | 관계 | 코드 |</code> — 관계는 <code>사용 [[개념]]</code>, 다른 도메인이면 <code>[[도메인/개념]]</code>, 코드는 <code>`BaseRoom`</code>
+          <code>| 개념 | 종류 | 상태·행위 | 불변식 | 관계 | 코드 |</code>. 관계는 <code>사용 [[개념]]</code>, 다른 도메인이면 <code>[[도메인/개념]]</code>, 코드는 <code>`BaseRoom`</code>
         </Empty>
       ) : (
         <div className="concepts">
@@ -92,11 +92,11 @@ export default function ModelPanel({ domain, domains, refreshKey, go, onEdit, on
                         const other = relTarget(r.to)
                         return other && other.id !== domain.id ? (
                           <button key={i} className="chip small cross" title="다른 도메인의 개념" onClick={() => go('domains', `${other.id}#model`)}>
-                            {r.type} → {r.to}
+                            {r.to} ({r.type})
                           </button>
                         ) : (
                           <span key={i} className="chip small">
-                            {r.type} → {r.to}
+                            {r.to} ({r.type})
                           </span>
                         )
                       })}
@@ -133,7 +133,7 @@ export default function ModelPanel({ domain, domains, refreshKey, go, onEdit, on
                 <button className="link" onClick={() => go('domains', `${x.from.id}#model`)}>
                   {x.from.title} › {x.concept}
                 </button>{' '}
-                —{x.type}→ <b>{x.to}</b>
+                <b>{x.to}</b> ({x.type})
               </li>
             ))}
           </ul>

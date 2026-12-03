@@ -56,7 +56,7 @@ export function nextScheduledTime(timing: ScheduleTiming, after: number, anchor 
 export function describeSchedule(timing: ScheduleTiming): string {
   if (timing.kind === 'daily') return `매일 ${timing.time}`
   if (timing.kind === 'interval') return `${timing.every}${{ minutes: '분', hours: '시간', days: '일' }[timing.unit]}마다`
-  return `${new Date(timing.at).toLocaleString()} · 한 번`
+  return `${new Date(timing.at).toLocaleString()}에 한 번`
 }
 
 /** datetime-local은 UTC가 아니다. 입력·표시 모두 같은 현지 시각으로 왕복한다. */

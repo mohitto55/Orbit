@@ -214,7 +214,7 @@ function Application() {
           <p className="small muted">기존 대화와 탭은 두 선택 모두에서 유지됩니다. 새 세션은 선택한 계정으로 새 대화를 시작하며 대화 기록이나 로그인 정보를 옮기지 않습니다.</p>
           {!target && <p role="alert">선택한 계정이 등록 해제되었습니다. 취소하고 다시 선택하세요.</p>}
           {target && !target.enabled && <p role="alert">선택한 계정이 사용 중지되었습니다. 취소하고 다시 선택하세요.</p>}
-          {target?.enabled && blocked && <p role="alert">새 세션 시작 보류: {blocked.message}{blocked.retryAt ? ` · 다시 시도: ${new Date(blocked.retryAt).toLocaleString()}` : ''}. 기존 세션 유지는 선택할 수 있습니다.</p>}
+          {target?.enabled && blocked && <p role="alert">새 세션 시작 보류: {blocked.message}{blocked.retryAt ? ` (다시 시도: ${new Date(blocked.retryAt).toLocaleString()})` : ''}. 기존 세션 유지는 선택할 수 있습니다.</p>}
           {accountChangeError && <p role="alert">{accountChangeError}</p>}
           <div className="row end"><button disabled={changingAccount} onClick={() => setAccountChange(null)}>취소</button><button disabled={changingAccount || !target?.enabled} onClick={() => void applyAccountChange('keep')}>기존 세션 유지</button><button className="primary" disabled={changingAccount || !target?.enabled || !!blocked} onClick={() => void applyAccountChange('fresh')}>{changingAccount ? '적용 중…' : '새 계정으로 새 세션 시작'}</button></div>
         </Modal>

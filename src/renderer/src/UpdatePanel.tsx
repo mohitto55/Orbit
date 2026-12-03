@@ -5,7 +5,7 @@ import { Modal, errorToast } from './ui'
 import { Markdown } from './Markdown'
 
 const STATE_LABEL: Record<UpdateStatus['state'], string> = {
-  dev: '개발 실행 중 — 업데이트는 설치판에서만 동작합니다',
+  dev: '개발 실행 중입니다. 업데이트는 설치판에서만 동작합니다',
   idle: '아직 확인하지 않았습니다',
   checking: '새 버전을 확인하는 중…',
   available: '새 버전이 있습니다',
@@ -60,7 +60,7 @@ export default function UpdateButton() {
                 {status.version && status.version !== status.currentVersion && (
                   <>
                     {' '}
-                    → 새 버전 <b>v{status.version}</b>
+                    , 새 버전 <b>v{status.version}</b>
                   </>
                 )}
               </span>

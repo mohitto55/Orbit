@@ -93,7 +93,7 @@ export default function Dashboard({ refreshKey, go }: PageProps) {
                   {t.title}
                 </button>
                 <span className="muted small">
-                  {t.type} · {t.horizon} {t.due ? `· 기한 ${String(t.due).slice(0, 10)}` : ''}
+                  {t.type} {t.horizon}{t.due ? `, 기한 ${String(t.due).slice(0, 10)}` : ''}
                 </span>
               </li>
             ))}

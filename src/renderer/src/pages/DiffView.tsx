@@ -36,7 +36,7 @@ export default function DiffView({ changeId }: { changeId: string }) {
       {data.spec && !raw ? <>
         <SpecDiff diff={data.spec} full={full} />
         {!!(data.spec.outside.added + data.spec.outside.removed) && <details className="spec-diff-outside">
-          <summary>표 밖의 변경 · 본문·문서 정보 (+{data.spec.outside.added} −{data.spec.outside.removed})</summary>
+          <summary>표 밖의 변경: 본문, 문서 정보 (+{data.spec.outside.added} −{data.spec.outside.removed})</summary>
           <DiffTable diff={data.spec.outside} onExpand={() => { setRaw(true); setFull(true) }} />
         </details>}
       </> : <DiffTable diff={diff} onExpand={() => setFull(true)} />}
