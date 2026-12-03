@@ -57,7 +57,7 @@ export function PaneDivider({ axis = 'x', side, value, min, max, initial, label,
   }, [axis, direction])
   return <div className={`pipe-divider ${axis === 'y' ? 'horizontal' : 'vertical'} ${className}`} role="separator" tabIndex={0}
     aria-label={label} aria-orientation={axis === 'y' ? 'horizontal' : 'vertical'} aria-valuemin={min} aria-valuemax={max} aria-valuenow={value}
-    title={`${label} · 드래그로 조절, 더블클릭으로 초기화`}
+    title={`${label}: 드래그로 조절, 더블클릭으로 초기화`}
     onDoubleClick={() => onChange(initial)}
     onPointerDown={(event) => {
       if (event.button !== 0 || drag.current) return

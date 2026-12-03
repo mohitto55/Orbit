@@ -5,7 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import Domains from '../src/renderer/src/pages/Domains'
 import { AutomationProvider, useAutomation } from '../src/renderer/src/Automation'
 import type { Domain, Feature, Spec } from '../src/renderer/src/types'
-import type { PipelineRunRequest } from '../src/core/pipelineExecution'
+import { prepareExecutions, type PipelineRunRequest } from '../src/core/pipelineExecution'
+import type { Pipeline, SourceRef } from '../src/core/pipeline'
 
 let root: Root, host: HTMLDivElement, specs: Spec[], requests: PipelineRunRequest[]
 let saved: Feature[] | undefined
@@ -78,9 +79,9 @@ it('도메인 전체에서 수용 기준을 검색해 명세를 열고 필터한
   expect([...host.querySelectorAll('.spec-search-result')].map((e) => e.textContent)).toEqual([expect.stringContaining('결제 명세')])
 })
 
-function OpenAutomation() {
+function OpenAutomation({ sources = [] }: { sources?: SourceRef[] }) {
   const automation = useAutomation()
-  return createElement('button', { onClick: () => automation.open([], 'g') }, '열기')
+  return createElement('button', { onClick: () => automation.open(sources, 'g') }, '열기')
 }
 
 it('자동화에서 검색을 바꿔도 다중 선택을 유지하고 선택한 명세와 할일 ID만 전달한다', async () => {
@@ -103,4 +104,32 @@ it('자동화에서 검색을 바꿔도 다중 선택을 유지하고 선택한 
   await click('1건 실행')
   expect(requests).toHaveLength(1)
   expect(requests[0].values).toEqual({ jobs: 'task-a\ntask-b', doc: 'spec-1' })
+})
+
+it.each([false, true])('Task와 String 입력을 그래프 직접 실행과 원본 선택 실행에서 전달한다 (원본 선택: %s)', async (selected) => {
+  const task = { id: 'task-a', title: '로그인 검토', body: '로그인 동작을 검증한다', status: '대기' }
+  const source = { kind: 'task' as const, id: task.id, title: task.title, text: task.body }
+  const graph: Pipeline = { id: 'g', title: '할 일 검증', file: '', nodes: [
+    { id: 'in', kind: 'function-input', text: '', terminal: 'new', params: [
+      { id: 'task', name: '할 일', type: 'task' }, { id: 'instructions', name: '추가 지시', type: 'single' }
+    ], values: { instructions: '' } },
+    { id: 'print', kind: 'print', text: '', terminal: 'new' },
+    { id: 'out', kind: 'function-output', text: '', terminal: 'new', params: [] }
+  ], edges: [{ from: 'in', to: 'print' }, { from: 'print', to: 'out' }, { from: 'in', to: 'print', pin: 'data', fromPort: 'task' }] }
+  const invoke = window.orbit.invoke
+  vi.spyOn(window.orbit, 'invoke').mockImplementation(async (name, ...args) => name === 'listPipelines' ? [graph] : invoke(name, ...args))
+  await act(async () => root.render(createElement(AutomationProvider, { go() {}, children: createElement(OpenAutomation, { sources: selected ? [source] : [] }) })))
+  await click('열기')
+  expect(host.textContent).not.toContain('항목마다 실행해 0건')
+  const instructions = host.querySelector<HTMLTextAreaElement>('#run-instructions')
+  expect(instructions).not.toBeNull()
+  if (!selected) await input(host.querySelector<HTMLSelectElement>('[aria-label="할 일"]')!, task.id)
+  await input(instructions!, '재접속도 확인')
+  await click('1건 실행')
+  expect(requests).toHaveLength(1)
+  expect(requests[0].values).toEqual(selected ? { instructions: '재접속도 확인' } : { task: task.id, instructions: '재접속도 확인' })
+  expect(requests[0].selection).toEqual(selected ? { port: 'task', sources: [source] } : undefined)
+  const runs = prepareExecutions(graph, { tasks: [task], sources: [source] }, requests[0])
+  expect(runs).toHaveLength(1)
+  expect(runs[0].options.snapshot?.values).toEqual({ task: task.id, instructions: '재접속도 확인' })
 })

@@ -115,7 +115,7 @@ function RunPanel({ selection, onClose, onGraphs }: { selection: Selection; onCl
   const graph = graphs.find((p) => p.id === graphId)
   const entry = graph?.nodes.find((n) => n.kind === 'function-input')
   const params = entry?.params ?? []
-  const targets = params.filter((p) => sourceKind(p.type) === kind)
+  const targets = kind ? params.filter((p) => sourceKind(p.type) === kind) : []
   const target = targets.find((p) => p.id === port) ?? targets[0]
   const count = target && !isListShape(target.type) ? selectedSources.length : 1
   const value = (id: string, type: string) => values[id] ?? entry?.values?.[id] ?? (type === 'boolean' ? 'false' : type === 'number' ? '0' : '')
@@ -140,13 +140,13 @@ function RunPanel({ selection, onClose, onGraphs }: { selection: Selection; onCl
   return <RunDrawer title={started ? '실행을 시작했습니다' : scheduling ? saved ? '예약 편집' : '새 예약' : '그래프로 실행'} onClose={() => { if (!busy) onClose() }}>
     {started ? <>
       <p>{started.length}개의 독립 실행을 만들었습니다. 선택한 터미널에서 병렬로 진행하며, 사용 중인 터미널은 기다립니다.</p>
-      <div className="run-targets">{started.map((r) => <button key={r.runId} onClick={() => { onClose(); automation.inspect(r.runId) }}>{r.sources?.map((s) => s.title).join(', ') || r.title} · 결과 보기</button>)}</div>
+      <div className="run-targets">{started.map((r) => <button key={r.runId} onClick={() => { onClose(); automation.inspect(r.runId) }}>{r.sources?.map((s) => s.title).join(', ') || r.title} 결과 보기</button>)}</div>
       <button className="primary" onClick={onClose}>원래 작업 계속하기</button>
     </> : loading ? <Empty>그래프와 입력을 불러오는 중…</Empty> : <>
-      {selectedSources.length > 0 && <div className="run-targets"><b>선택한 대상 · {selectedSources.length}개</b>{selectedSources.map((s) => <span key={`${s.kind}:${s.id}`}>{s.title}</span>)}</div>}
+      {selectedSources.length > 0 && <div className="run-targets"><b>선택한 대상 {selectedSources.length}개</b>{selectedSources.map((s) => <span key={`${s.kind}:${s.id}`}>{s.title}</span>)}</div>}
       {scheduling && <fieldset disabled={busy} className="schedule-fields">
         <div className="field"><label htmlFor="schedule-title">예약 이름</label><input id="schedule-title" value={scheduleTitle} placeholder={graph?.title ?? '예약 이름'} onChange={(e) => setScheduleTitle(e.target.value)} /></div>
-        <div className="field"><label htmlFor="schedule-kind">예약 방식</label><select id="schedule-kind" value={timingKind} onChange={(e) => setTimingKind(e.target.value as ScheduleTiming['kind'])}><option value="daily">매일 정해진 시각</option><option value="interval">일정 간격마다</option><option value="once">날짜와 시각 지정 · 한 번</option></select></div>
+        <div className="field"><label htmlFor="schedule-kind">예약 방식</label><select id="schedule-kind" value={timingKind} onChange={(e) => setTimingKind(e.target.value as ScheduleTiming['kind'])}><option value="daily">매일 정해진 시각</option><option value="interval">일정 간격마다</option><option value="once">날짜와 시각을 정해 한 번</option></select></div>
         {timingKind === 'daily' && <div className="field"><label htmlFor="schedule-time">매일 실행 시각</label><input id="schedule-time" type="time" value={dailyTime} onChange={(e) => setDailyTime(e.target.value)} /></div>}
         {timingKind === 'interval' && <div className="row"><div className="field"><label htmlFor="schedule-every">반복 간격</label><input id="schedule-every" type="number" min={1} step={1} value={every} onChange={(e) => setEvery(e.target.value)} /></div><div className="field"><label htmlFor="schedule-unit">간격 단위</label><select id="schedule-unit" value={unit} onChange={(e) => setUnit(e.target.value as typeof unit)}><option value="minutes">분</option><option value="hours">시간</option><option value="days">일</option></select></div></div>}
         {timingKind === 'once' && <div className="field"><label htmlFor="schedule-at">실행 날짜와 시각</label><input id="schedule-at" type="datetime-local" value={onceAt} onChange={(e) => setOnceAt(e.target.value)} /></div>}
@@ -156,26 +156,26 @@ function RunPanel({ selection, onClose, onGraphs }: { selection: Selection; onCl
       <div className="field"><label htmlFor="run-graph">작업 그래프</label><select id="run-graph" value={graphId} onChange={(e) => changeGraph(e.target.value)}><option value="">그래프를 고르세요</option>{graphs.filter(compatible).map((p) => <option key={p.id} value={p.id}>{p.title}</option>)}</select></div>
       {!graphs.some(compatible) && <div className="empty">{kind ? `${SHAPE_NAME[kind]} 또는 List<${SHAPE_NAME[kind]}> Input이 있는 그래프가 필요합니다.` : '작업 그래프를 먼저 만드세요.'}<button onClick={onGraphs}>그래프 설정</button></div>}
       {target && <div className="run-preview">
-        {targets.length > 1 && <label>선택한 대상을 넣을 변수<select aria-label="대상 입력 변수" value={target.id} onChange={(e) => setPort(e.target.value)}>{targets.map((p) => <option value={p.id} key={p.id}>{p.name} · {SHAPE_NAME[p.type]}</option>)}</select></label>}
-        <b>{isListShape(target.type) ? '목록으로 전달 · 1건' : `각 항목별 실행 · ${count}건`}</b><span>{target.name} · {SHAPE_NAME[target.type]}</span>
+        {targets.length > 1 && <label>선택한 대상을 넣을 변수<select aria-label="대상 입력 변수" value={target.id} onChange={(e) => setPort(e.target.value)}>{targets.map((p) => <option value={p.id} key={p.id}>{p.name} ({SHAPE_NAME[p.type]})</option>)}</select></label>}
+        <b>{isListShape(target.type) ? '목록 하나로 1건 실행' : `항목마다 실행해 ${count}건`}</b><span>{target.name} ({SHAPE_NAME[target.type]})</span>
       </div>}
       {params.filter((p) => p.id !== target?.id).map((param) => {
         const sourceType = sourceKind(param.type), multiple = isListShape(param.type)
         const choices = sources.filter((s) => s.kind === sourceType)
-        return <div className="field" key={param.id}><label htmlFor={`run-${param.id}`}>{param.name} · {SHAPE_NAME[param.type]}</label>
+        return <div className="field" key={param.id}><label htmlFor={`run-${param.id}`}>{param.name} ({SHAPE_NAME[param.type]})</label>
           {sourceType ? <><SourcePicker id={`run-${param.id}`} label={param.name} options={choices} multiple={multiple} value={value(param.id, param.type)} onChange={(next) => setValues({ ...values, [param.id]: next })} />{sourceType === 'task' && <span className="small muted">대기·진행 중인 할일만 선택할 수 있습니다.</span>}</> : param.type === 'terminal' ? <select id={`run-${param.id}`} value={value(param.id, param.type)} onChange={(e) => setValues({ ...values, [param.id]: e.target.value })}><option value="">터미널 선택</option>{tabs.filter((t) => t.exited === undefined).map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}</select>
             : param.type === 'boolean' ? <select id={`run-${param.id}`} value={value(param.id, param.type)} onChange={(e) => setValues({ ...values, [param.id]: e.target.value })}><option value="false">False</option><option value="true">True</option></select>
             : <textarea id={`run-${param.id}`} rows={2} value={value(param.id, param.type)} placeholder={param.type === 'list' ? '한 줄에 한 항목' : '입력값'} onChange={(e) => setValues({ ...values, [param.id]: e.target.value })} />}
         </div>
       })}
-      {graph && <details className="run-environment" open={tabs.length === 0 || undefined}><summary>실행 환경 · {terminalIds.length ? `추가 터미널 ${terminalIds.length}개 선택` : '추가 터미널 선택 안 함'}</summary>
+      {graph && <details className="run-environment" open={tabs.length === 0 || undefined}><summary>실행 환경 ({terminalIds.length ? `추가 터미널 ${terminalIds.length}개 선택` : '추가 터미널 선택 안 함'})</summary>
         {AGENT_PROVIDERS.map((provider) => <div className="field" key={provider}><label htmlFor={`run-account-${provider}`}>{AGENT_LABELS[provider]} 실행 계정</label><select id={`run-account-${provider}`} value={selectedAccount(provider)} onChange={(e) => setAccountIds({ ...accountIds, [provider]: e.target.value })}>
-          {!accounts.some((account) => account.id === (accountIds[provider] ?? defaultAccountId(provider))) && <option value={accountIds[provider] ?? defaultAccountId(provider)}>{accountIds[provider] ? '등록 해제된 계정 · 다시 선택하세요' : '기본 계정'}</option>}
-          {accounts.filter((account) => account.provider === provider).map((account) => <option key={account.id} value={account.id} disabled={!account.enabled}>{account.label}{account.enabled ? '' : ' · 사용 중지'}</option>)}
+          {!accounts.some((account) => account.id === (accountIds[provider] ?? defaultAccountId(provider))) && <option value={accountIds[provider] ?? defaultAccountId(provider)}>{accountIds[provider] ? '등록 해제된 계정, 다시 선택하세요' : '기본 계정'}</option>}
+          {accounts.filter((account) => account.provider === provider).map((account) => <option key={account.id} value={account.id} disabled={!account.enabled}>{account.label}{account.enabled ? '' : ' (사용 중지)'}</option>)}
         </select></div>)}
         <div className="field"><label htmlFor="run-concurrency">동시 터미널 작업 수</label><input id="run-concurrency" type="number" min={1} max={64} value={maxConcurrent} placeholder="가용 터미널 수에 맞춤" onChange={(e) => setMaxConcurrent(e.target.value)} /></div>
         <p className="small muted">선택한 실행 계정과 같은 계정의 터미널을 사용합니다. 노드에 연결한 터미널·세션은 유지하며, 지정되지 않은 노드에 자동 배정할 세션만 추가로 선택하세요.</p>
-        {tabs.filter((t) => t.exited === undefined).map((tab) => <label className="run-terminal" key={tab.id}><input type="checkbox" checked={terminalIds.includes(tab.id)} onChange={(e) => setTerminalIds(e.target.checked ? [...terminalIds, tab.id] : terminalIds.filter((id) => id !== tab.id))} /><span>{tab.title}<small>{tab.kind} · {tab.model || '세션 기본 모델'} · {tab.effort || '기본 effort'}{tab.activity === 'working' ? ' · 사용 중' : ''}</small></span></label>)}
+        {tabs.filter((t) => t.exited === undefined).map((tab) => <label className="run-terminal" key={tab.id}><input type="checkbox" checked={terminalIds.includes(tab.id)} onChange={(e) => setTerminalIds(e.target.checked ? [...terminalIds, tab.id] : terminalIds.filter((id) => id !== tab.id))} /><span>{tab.title}<small>{tab.kind}, {tab.model || '세션 기본 모델'}, {tab.effort || '기본 effort'}{tab.activity === 'working' ? ' (사용 중)' : ''}</small></span></label>)}
         <label className="run-terminal"><input type="checkbox" checked={allowNew} onChange={(e) => setAllowNew(e.target.checked)} />사용할 세션이 없을 때 새 터미널 허용</label>
         {!terminalIds.length && !allowNew && <p className="small muted">노드에 터미널이 지정되어 있다면 추가 선택은 필요 없습니다.</p>}
       </details>}
@@ -206,11 +206,11 @@ function RunDetail({ runId, onClose, go, onRetry }: { runId: string; onClose: ()
   }
   return <RunDrawer title={state?.sources?.map((s) => s.title).join(', ') || state?.title || '실행 상세'} onClose={onClose}>
     {!record || !state || !graph ? <Empty>실행 기록을 불러오는 중…</Empty> : <>
-      <div className="row between"><span>{state.title} · <b className={`run-status ${summarizeRun(state).waiting ? 'waiting' : state.status}`}>{summarizeRun(state).waiting ? '대기' : RUN_LABEL[state.status]}</b></span><button disabled={busy} onClick={() => void action(state.status !== 'running')}>{state.status === 'running' ? '이 실행 중지' : '같은 입력으로 처음부터 재실행'}</button></div>
-      <p className="small muted">{new Date(state.started).toLocaleString()}{state.retryOf ? ' · 재실행' : ''}</p>
+      <div className="row between"><span>{state.title} <b className={`run-status ${summarizeRun(state).waiting ? 'waiting' : state.status}`}>{summarizeRun(state).waiting ? '대기' : RUN_LABEL[state.status]}</b></span><button disabled={busy} onClick={() => void action(state.status !== 'running')}>{state.status === 'running' ? '이 실행 중지' : '같은 입력으로 처음부터 재실행'}</button></div>
+      <p className="small muted">{new Date(state.started).toLocaleString()}{state.retryOf ? ' (재실행)' : ''}</p>
       {state.message && <p role="status">{state.message}</p>}
       <div className="row">{state.sources?.filter((s) => s.location).map((s) => <button className="link" key={`${s.kind}:${s.id}`} onClick={() => go(s.location!.page, s.location!.focus)}>원본: {s.title}</button>)}</div>
-      <details><summary>실행 당시 입력</summary>{snapshot?.env.sources?.map((s) => <details key={`${s.kind}:${s.id}`}><summary>{SHAPE_NAME[s.kind]} · {s.title}{s.version ? ` · ${s.version.length > 16 ? s.version.slice(0, 8) : s.version}` : ''}</summary><pre className="run-text">{s.text}</pre></details>)}{snapshot && <pre className="run-text">{JSON.stringify(snapshot.values, null, 2)}</pre>}</details>
+      <details><summary>실행 당시 입력</summary>{snapshot?.env.sources?.map((s) => <details key={`${s.kind}:${s.id}`}><summary>{SHAPE_NAME[s.kind]} {s.title}{s.version ? ` (${s.version.length > 16 ? s.version.slice(0, 8) : s.version})` : ''}</summary><pre className="run-text">{s.text}</pre></details>)}{snapshot && <pre className="run-text">{JSON.stringify(snapshot.values, null, 2)}</pre>}</details>
       <h3>노드와 값</h3>
       <div className="run-node-list">{graph.nodes.map((n) => {
         const runs = Object.entries(state.nodes).filter(([id, s]) => id === n.id || s.sourceIds?.includes(n.id))

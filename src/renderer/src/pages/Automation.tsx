@@ -67,13 +67,13 @@ export default function Automation({ focus, go }: PageProps) {
     {opened && <div className="automation-editor" hidden={view !== 'graphs'}><PipelineEditor tabs={tabs} onShowTerminal={(id) => go('terminal', id)} /></div>}
     <div hidden={view !== 'runs'}>
       <div className="row between"><div className="row"><select aria-label="실행 상태 필터" value={filter.status ?? ''} onChange={(e) => setFilter({ ...filter, status: e.target.value as RunFilter['status'] || undefined, offset: 0 })}><option value="">모든 상태</option><option value="waiting">대기</option>{Object.entries(RUN_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
-        {(filter.source || filter.groupId) && <button onClick={() => setFilter({})}>필터 해제</button>}<span className="muted small">{total}건{filter.source ? ` · ${rows.flatMap((r) => r.sources).find((s) => s.id === filter.source?.id)?.title ?? filter.source.id}` : ''}</span></div>
+        {(filter.source || filter.groupId) && <button onClick={() => setFilter({})}>필터 해제</button>}<span className="muted small">{filter.source ? `${rows.flatMap((r) => r.sources).find((s) => s.id === filter.source?.id)?.title ?? filter.source.id} ` : ''}{total}건</span></div>
         <button onClick={() => automation.open([])}>그래프 실행</button>
       </div>
-      <p className="small muted">실행 중 {counts.running} · 대기 {counts.waiting} · 완료 {counts.done} · 실패 {counts.failed} · 중지 {counts.stopped}</p>
+      <p className="small muted">실행 중 {counts.running}, 대기 {counts.waiting}, 완료 {counts.done}, 실패 {counts.failed}, 중지 {counts.stopped}</p>
       {filter.groupId && <div className="row"><button disabled={acting} onClick={() => void groupAction(false)}>이 묶음 중지</button><button disabled={acting} onClick={() => void groupAction(true)}>실패한 항목만 처음부터 재실행</button></div>}
       {rows.length ? <table className="table run-table"><thead><tr><th>대상 / 그래프</th><th>현재 단계</th><th>상태</th><th>시작</th><th /></tr></thead><tbody>{rows.map((run) => <tr key={run.runId}>
-        <td><button className="link" onClick={() => automation.inspect(run.runId)}>{run.sources.map((s) => s.title).join(', ') || run.title}</button><div className="small muted">{run.title}{run.retryOf ? ' · 재실행' : ''}{run.schedule ? ` · 예약: ${run.schedule.title}` : ''}</div></td>
+        <td><button className="link" onClick={() => automation.inspect(run.runId)}>{run.sources.map((s) => s.title).join(', ') || run.title}</button><div className="small muted">{run.title}{run.retryOf ? ' (재실행)' : ''}{run.schedule ? ` (예약: ${run.schedule.title})` : ''}</div></td>
         <td>{run.stage}<div className="small muted">{run.message ?? `${run.done} / ${run.total} 노드 완료`}</div></td>
         <td><span className={`run-status ${run.waiting && run.status === 'running' ? 'waiting' : run.status}`}>● {run.waiting && run.status === 'running' ? '대기' : RUN_LABEL[run.status]}</span></td>
         <td className="small">{new Date(run.started).toLocaleString()}</td>

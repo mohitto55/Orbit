@@ -63,7 +63,7 @@ const edgeKey = (e: PipeEdge) => JSON.stringify([e.from, e.to, e.pin, e.fromPort
 const edgeOf = (from: string, to: string, pin?: OutPin, toPort?: string): PipeEdge => ({ from, to, ...(pin ? isExecPort(pin) ? { fromPort: pin } : { pin: 'data' as const, ...(pin !== 'data' ? { fromPort: pin } : {}) } : {}), ...(toPort ? { toPort } : {}) })
 const isPortNode = (n: PipeNode) => isAgent(n) || n.kind === 'template' || n.kind === 'foreach' || n.kind === 'add' || n.kind === 'if' || n.kind === 'print' || isLogic(n) || isFunctionBoundary(n)
 type SkillItem = Awaited<ReturnType<typeof api.listSkills>>[number]
-const skillOrigin = (s: SkillItem) => `${s.scope === 'user' ? '내 스킬' : '프로젝트'} · ${SKILL_LOCATION_LABELS[s.location ?? 'claude']}`
+const skillOrigin = (s: SkillItem) => `${s.scope === 'user' ? '내 스킬' : '프로젝트'} (${SKILL_LOCATION_LABELS[s.location ?? 'claude']})`
 type Env = { library: Pipeline[]; tasks: Task[]; skills: SkillItem[]; specs: Spec[]; designs: Design[]; terminals: TerminalInfo[] }
 
 const KIND_LABEL = KIND_NAME
@@ -97,7 +97,7 @@ const KIND_COLOR: Record<NodeKind, string> = {
   design: '#6b7fa8'
 }
 /** 설계 노드에 보일 설계 이름 (시스템 공통 설계는 "공통 설계"로) */
-const designLabel = (d: Pick<Design, 'title' | 'system'>) => (d.system ? `공통 설계 · ${d.title}` : d.title)
+const designLabel = (d: Pick<Design, 'title' | 'system'>) => d.title
 const AGENT_KINDS: NodeKind[] = ['claude', 'codex', 'shell']
 const STATUS_LABEL: Record<string, string> = { waiting: '대기', starting: '여는 중', running: '실행 중', done: '완료', failed: '실패', skipped: '건너뜀' }
 const RUN_LABEL: Record<RunState['status'], string> = { running: '실행 중', done: '완료', failed: '실패', stopped: '중지됨' }
@@ -118,14 +118,14 @@ const PIN = 14
 const EXEC_W = 190
 const EXEC_H = 58
 const DATA_W = 170
-const DATA_H = 44
+const DATA_H = 52
 /** 실행 노드에서 실행 핀·글 핀의 세로 위치 (노드 가운데 기준) */
 const EXEC_DY = -13
 const DATA_DY = 13
 const DATA_COLOR = '#8a63d2'
 const TERMINAL_COLOR = '#2c8ba3'
 const BOOL_COLOR = '#bd475a', NUMBER_COLOR = '#359878'
-type Pin = { side: 'in' | 'out'; type: 'exec' | 'data'; dy: number; list?: boolean; terminal?: boolean; shape?: DataShape; id?: string; label?: string }
+type Pin = { side: 'in' | 'out'; type: 'exec' | 'data'; dy: number; list?: boolean; terminal?: boolean; shape?: DataShape; id?: string; label?: string; hint?: string }
 const pinColor = (pin: Pin, execColor: string) => pin.type === 'exec' ? execColor : pin.terminal ? TERMINAL_COLOR : pin.shape === 'task' ? KIND_COLOR.task : pin.shape === 'boolean' ? BOOL_COLOR : pin.shape === 'number' ? NUMBER_COLOR : DATA_COLOR
 function pinsOf(kind: NodeKind): Pin[] {
   const list = dataShape({ kind }) === 'list'
@@ -151,17 +151,17 @@ function functionGeometry(n: PipeNode, env: Env) {
   ] as Pin[] }
   if (n.kind === 'if') return { width: 280, height: 128, pins: [
     { side: 'in', type: 'exec', dy: -18, label: '실행' },
-    { side: 'in', type: 'data', dy: 20, id: IF_PORT.condition, shape: 'boolean', label: '조건 · Bool' },
-    { side: 'out', type: 'exec', dy: -18, id: IF_PORT.yes, label: 'True (참)' },
-    { side: 'out', type: 'exec', dy: 20, id: IF_PORT.no, label: 'False (거짓)' }
+    { side: 'in', type: 'data', dy: 20, id: IF_PORT.condition, shape: 'boolean', label: '조건', hint: 'Bool' },
+    { side: 'out', type: 'exec', dy: -18, id: IF_PORT.yes, label: '참' },
+    { side: 'out', type: 'exec', dy: 20, id: IF_PORT.no, label: '거짓' }
   ] as Pin[] }
   if (isLogic(n)) return { width: 280, height: n.kind === 'not' ? 76 : 100, pins: [
-    ...functionParams(n, env).inputs.map((p, i): Pin => ({ side: 'in', type: 'data', id: p.id, label: `${p.name} · ${PARAM_TYPE_NAME[p.type]}`, shape: p.type, dy: (n.kind === 'not' ? 8 : -4) + i * 28 })),
-    { side: 'out', type: 'data', dy: n.kind === 'not' ? 8 : -4, shape: 'boolean', label: '결과 · Bool' }
+    ...functionParams(n, env).inputs.map((p, i): Pin => ({ side: 'in', type: 'data', id: p.id, label: p.name, hint: PARAM_TYPE_NAME[p.type], shape: p.type, dy: (n.kind === 'not' ? 8 : -4) + i * 28 })),
+    { side: 'out', type: 'data', dy: n.kind === 'not' ? 8 : -4, shape: 'boolean', label: '결과', hint: 'Bool' }
   ] as Pin[] }
   if (n.kind === 'add') return { width: 260, height: 100, pins: [
-    ...functionParams(n, env).inputs.map((p, i): Pin => ({ side: 'in', type: 'data', id: p.id, label: `${p.name} · 텍스트`, dy: -4 + i * 28 })),
-    { side: 'out', type: 'data', dy: -4, label: '결과 · 텍스트' }
+    ...functionParams(n, env).inputs.map((p, i): Pin => ({ side: 'in', type: 'data', id: p.id, label: p.name, hint: '텍스트', dy: -4 + i * 28 })),
+    { side: 'out', type: 'data', dy: -4, label: '결과', hint: '텍스트' }
   ] as Pin[] }
   if (isAgent(n)) return { width: 320, height: 168, pins: [
     { side: 'in', type: 'exec', dy: -38, label: '실행' },
@@ -186,8 +186,8 @@ function functionGeometry(n: PipeNode, env: Env) {
   const pins: Pin[] = [
     ...(n.kind !== 'function-input' ? [{ side: 'in' as const, type: 'exec' as const, dy: top, label: '실행' }] : []),
     ...(n.kind !== 'function-output' ? [{ side: 'out' as const, type: 'exec' as const, dy: top, label: '실행' }] : []),
-    ...inputs.map((p, i): Pin => ({ side: 'in', type: 'data', id: p.id, label: `${p.name} · ${PARAM_TYPE_NAME[p.type]}`, list: isListShape(p.type), terminal: p.type === 'terminal', shape: p.type, dy: top + (i + 1) * 28 })),
-    ...outputs.map((p, i): Pin => ({ side: 'out', type: 'data', id: p.id, label: `${p.name} · ${PARAM_TYPE_NAME[p.type]}`, list: isListShape(p.type), terminal: p.type === 'terminal', shape: p.type, dy: top + (i + 1) * 28 }))
+    ...inputs.map((p, i): Pin => ({ side: 'in', type: 'data', id: p.id, label: p.name, hint: PARAM_TYPE_NAME[p.type], list: isListShape(p.type), terminal: p.type === 'terminal', shape: p.type, dy: top + (i + 1) * 28 })),
+    ...outputs.map((p, i): Pin => ({ side: 'out', type: 'data', id: p.id, label: p.name, hint: PARAM_TYPE_NAME[p.type], list: isListShape(p.type), terminal: p.type === 'terminal', shape: p.type, dy: top + (i + 1) * 28 }))
   ]
   return { pins, width: n.kind === 'template' ? 360 : 260, height }
 }
@@ -270,13 +270,117 @@ function pinStyle(pins: Pin[], execColor: string, bg: string) {
   }
 }
 
-function functionStyle(n: PipeNode, env: Env, color: string, bg: string) {
-  const { pins, width, height } = functionGeometry(n, env)
-  const style = pinStyle(pins, color, bg)
-  const xml = (text: string) => text.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[ch]!)
-  const heading = n.kind === 'compare' ? `${nodeName(n)} · ${COMPARE_OPS[n.operation ?? 'eq']}` : n.kind === 'template' ? `${nodeName(n)} · ${env.library.find((p) => p.id === n.ref)?.title ?? '함수 선택'}` : isAgent(n) || n.kind === 'add' || n.kind === 'if' || n.kind === 'print' || isLogic(n) ? `${nodeName(n)}${nodeName(n).startsWith(KIND_LABEL[n.kind]) ? '' : ` · ${KIND_LABEL[n.kind]}`}` : KIND_LABEL[n.kind]
-  const labels = pins.map((p) => `<text x="${p.side === 'in' ? 14 : width - 14}" y="${height / 2 + p.dy + 4}" text-anchor="${p.side === 'in' ? 'start' : 'end'}" font-size="12" fill="${pinColor(p, color)}">${xml(short(p.label ?? '', n.kind === 'template' ? 16 : 26))}</text>`).join('')
-  const svg = `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><text x="${width / 2}" y="21" text-anchor="middle" font-family="sans-serif" font-weight="bold" font-size="12" fill="${color}">${xml(short(heading, 36))}</text><path d="M12 30H${width - 12}" stroke="${color}" opacity=".2"/>${labels}</svg>`)}`
+/** 그래프 노드의 색. 노드 몸통은 패널 색, 종류 색은 머리 띠·아이콘·핀에만 쓴다 */
+type CardTheme = { panel: string; text: string; muted: string; exec: string; accent: string; ok: string; bad: string; band: number }
+const cardTheme = (dark: boolean): CardTheme => dark
+  ? { panel: '#1b1f27', text: '#eef0f3', muted: '#9aa1ad', exec: '#dfe3ea', accent: '#3fbfae', ok: '#8fbf6a', bad: '#ef6b6b', band: 0.22 }
+  : { panel: '#ffffff', text: '#1c2230', muted: '#6a7181', exec: '#3d4454', accent: '#0b7a70', ok: '#3f7a1f', bad: '#c53030', band: 0.14 }
+/** 노드 머리 띠의 높이와 모서리 반지름 */
+const CARD_HEAD = 30
+const CARD_RADIUS = 8
+const GLYPH = {
+  agent: 'M5 7l5 5-5 5M12 17h7',
+  play: 'M7 5l12 7-12 7z',
+  boundary: 'M3 12h11M10 8l4 4-4 4M15 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4',
+  template: 'M12 3l9 5-9 5-9-5zM3 13l9 5 9-5',
+  loop: 'M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3',
+  branch: 'M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9',
+  logic: 'M5 9h14M5 15h14',
+  number: 'M4 9h16M4 15h16M10 3L8 21M16 3l-2 18',
+  print: 'M4 5h16v11H8l-4 4z',
+  check: 'M5 12l5 5L20 7',
+  terminal: 'M4 5h16v14H4zM8 10l3 2-3 2M13 15h4',
+  text: 'M4 6h16M4 12h16M4 18h10',
+  list: 'M9 6h11M9 12h11M9 18h11M4 6h1M4 12h1M4 18h1',
+  task: 'M4 4h16v16H4zM8 12l3 3 5-6',
+  skill: 'M12 3v6M12 15v6M3 12h6M15 12h6',
+  doc: 'M6 3h9l4 4v14H6zM14 3v5h5'
+}
+const glyphOf = (kind: NodeKind): string => {
+  if (kind === 'claude' || kind === 'codex' || kind === 'shell') return GLYPH.agent
+  if (kind === 'start') return GLYPH.play
+  if (kind === 'function-input' || kind === 'function-output') return GLYPH.boundary
+  if (kind === 'template') return GLYPH.template
+  if (kind === 'foreach') return GLYPH.loop
+  if (kind === 'if') return GLYPH.branch
+  if (kind === 'compare' || kind === 'and' || kind === 'or' || kind === 'not' || kind === 'boolean') return GLYPH.logic
+  if (kind === 'number') return GLYPH.number
+  if (kind === 'print') return GLYPH.print
+  if (kind === 'complete') return GLYPH.check
+  if (kind === 'terminal') return GLYPH.terminal
+  if (kind === 'list' || kind === 'item') return GLYPH.list
+  if (kind === 'task') return GLYPH.task
+  if (kind === 'skill') return GLYPH.skill
+  if (kind === 'spec' || kind === 'feature' || kind === 'ac' || kind === 'design') return GLYPH.doc
+  return GLYPH.text
+}
+const STATUS_TAG: Record<string, string> = { running: '실행 중', starting: '여는 중', done: '완료', failed: '실패', skipped: '건너뜀' }
+const xml = (text: string) => text.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[ch]!)
+/** 글자 폭 어림 (한글은 영문보다 넓다) */
+const textWidth = (s: string, size: number) => [...s].reduce((w, ch) => w + (/[ㄱ-힝]/.test(ch) ? size : size * 0.58), 0)
+const fit = (s: string, size: number, max: number) => {
+  const line = s.trim().split('\n')[0] ?? ''
+  if (textWidth(line, size) <= max) return line
+  let out = ''
+  for (const ch of line) { if (textWidth(`${out}${ch}…`, size) > max) break; out += ch }
+  return `${out}…`
+}
+const FONT = `font-family="Pretendard Variable, Pretendard, Malgun Gothic, sans-serif"`
+
+/** 노드의 이름, 오른쪽 위 꼬리표, 본문 한 줄 */
+type NodeText = { title: string; tag: string; body: string }
+
+/**
+ * 블루프린트 노드 카드. 몸통은 패널 색이고, 머리 띠에 종류 색 아이콘·이름·종류(또는 실행 상태)를 둔다.
+ * 함수형 노드는 핀마다 이름과 타입을 적고, 단순 노드는 본문 한 줄을 적는다. 데이터 노드는 머리 띠 없이 옅은 종류 색 바탕이다.
+ */
+function cardStyle(n: PipeNode, env: Env, text: NodeText, status: string | undefined, theme: CardTheme) {
+  const port = isPortNode(n)
+  const data = isData(n)
+  const start = n.kind === 'start'
+  const { pins, width, height } = port
+    ? functionGeometry(n, env)
+    : { pins: pinsOf(n.kind), width: start ? 110 : data ? DATA_W : EXEC_W, height: start ? 40 : data ? DATA_H : EXEC_H }
+  const color = KIND_COLOR[n.kind]
+  const stateTag = status ? STATUS_TAG[status] : undefined
+  // 시작 노드는 좁아서 상태 글자 없이 점만 찍는다
+  const tag = start ? '' : (stateTag ?? text.tag)
+  const tagColor = status === 'done' ? theme.ok : status === 'failed' ? theme.bad : status === 'running' || status === 'starting' ? theme.accent : status === 'skipped' ? theme.muted : color
+  const head = data ? 22 : start ? height : CARD_HEAD
+  const iconY = data ? 8 : (head - 18) / 2
+  const iconSize = data ? 16 : 18
+  const icon = `<rect x="10" y="${iconY}" width="${iconSize}" height="${iconSize}" rx="5" fill="${color}"/><g transform="translate(${10 + iconSize * 0.18} ${iconY + iconSize * 0.18}) scale(${(iconSize * 0.64) / 24})" fill="none" stroke="#fff" stroke-width="${24 / (iconSize * 0.64) * 1.6}" stroke-linecap="round" stroke-linejoin="round"><path d="${glyphOf(n.kind)}"/></g>`
+  const tagSize = 10.5
+  const tagW = tag ? textWidth(tag, tagSize) + (stateTag ? 12 : 0) : 0
+  const titleX = 10 + iconSize + 8
+  const titleY = data ? 21 : head / 2 + 4.5
+  const titleMax = width - titleX - (tag ? tagW + 18 : start && stateTag ? 22 : 10)
+  const title = `<text x="${titleX}" y="${titleY}" ${FONT} font-size="12.5" font-weight="600" fill="${theme.text}">${xml(fit(text.title, 12.5, titleMax))}</text>`
+  const tagSvg = tag
+    ? `${stateTag ? `<circle cx="${width - 10 - tagW + 3}" cy="${titleY - 3.5}" r="3" fill="${tagColor}"/>` : ''}<text x="${width - 10}" y="${titleY}" text-anchor="end" ${FONT} font-size="${tagSize}" font-weight="500" fill="${tagColor}">${xml(tag)}</text>`
+    : start && stateTag ? `<circle cx="${width - 13}" cy="${titleY - 3.5}" r="3.5" fill="${tagColor}"/>` : ''
+  const band = data
+    ? `<rect x="0" y="0" width="${width}" height="${height}" fill="${color}" fill-opacity="${theme.band * 0.5}"/>`
+    : `<path d="M0 ${CARD_RADIUS} Q0 0 ${CARD_RADIUS} 0 H${width - CARD_RADIUS} Q${width} 0 ${width} ${CARD_RADIUS} V${head} H0 Z" fill="${color}" fill-opacity="${theme.band}"/>${start ? '' : `<path d="M0 ${head - 0.5}H${width}" stroke="${color}" stroke-opacity=".35"/>`}`
+  const pinLabels = port
+    ? pins.map((p) => {
+        const x = p.side === 'in' ? 14 : width - 14
+        const y = height / 2 + p.dy + 4
+        const max = width / 2 - 20
+        const name = fit(p.label ?? '', 12, max - (p.hint ? textWidth(p.hint, 10.5) + 6 : 0))
+        const fill = p.type === 'exec' ? theme.muted : pinColor(p, theme.exec)
+        const hint = p.hint ? `<tspan fill="${theme.muted}" font-size="10.5" dx="6">${xml(p.hint)}</tspan>` : ''
+        return p.side === 'in'
+          ? `<text x="${x}" y="${y}" ${FONT} font-size="12" fill="${fill}">${xml(name)}${hint}</text>`
+          : `<text x="${x}" y="${y}" text-anchor="end" ${FONT} font-size="12" fill="${fill}">${xml(name)}${hint}</text>`
+      }).join('')
+    : ''
+  const bodyY = data ? 39 : height / 2 + DATA_DY + 4
+  const body = !port && !start && text.body
+    ? `<text x="${data ? 12 : 14}" y="${bodyY}" ${FONT} font-size="11.5" fill="${theme.muted}">${xml(fit(text.body, 11.5, width - 26))}</text>`
+    : ''
+  const svg = `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${band}${icon}${title}${tagSvg}${pinLabels}${body}</svg>`)}`
+  const style = pinStyle(pins, theme.exec, theme.panel)
   return {
     width, height, label: '', ...style,
     'background-image': [svg, ...style['background-image']],
@@ -286,8 +390,8 @@ function functionStyle(n: PipeNode, env: Env, color: string, bg: string) {
     'background-position-y': ['50%', ...style['background-position-y']],
     'background-offset-x': [0, ...style['background-offset-x']],
     'background-offset-y': [0, ...style['background-offset-y']],
-    'background-clip': ['none', ...style['background-clip']],
-    'background-image-containment': ['over', ...style['background-image-containment']],
+    'background-clip': ['node', ...style['background-clip']],
+    'background-image-containment': ['inside', ...style['background-image-containment']],
     'background-image-opacity': [1, ...style['background-image-opacity']]
   }
 }
@@ -431,7 +535,7 @@ export default function PipelineEditor({ tabs, onShowTerminal }: { tabs: Termina
     return { id: target.id, position: event.clientY < rect.top + rect.height / 2 ? 'before' as const : 'after' as const }
   }
   const graphItem = (p: Pipeline, group: Pipeline[]) => <button type="button" key={p.id} data-pipeline-id={p.id} className={`tree-item pipe-order-item ${draft?.id === p.id ? 'on' : ''}${dropTarget?.id === p.id ? ` drop-${dropTarget.position}` : ''}`} draggable
-    title="끌어서 순서 변경 · Alt+↑/↓로 이동" onClick={() => void switchTo(p.id)}
+    title="끌어서 순서를 바꾸거나 Alt+↑/↓로 이동" onClick={() => void switchTo(p.id)}
     onDragStart={(event) => { if (reordering.current) { event.preventDefault(); return }; dragged.current = p.id; event.dataTransfer.setData('application/x-orbit-pipeline', p.id); event.dataTransfer.effectAllowed = 'move' }}
     onDragEnd={() => { dragged.current = null; setDropTarget(null) }}
     onDragOver={(event) => { const target = dropAt(event, p); setDropTarget(target); if (target) { event.preventDefault(); event.dataTransfer.dropEffect = 'move' } }}
@@ -662,7 +766,7 @@ export default function PipelineEditor({ tabs, onShowTerminal }: { tabs: Termina
             </div>
             <div className="row" style={{ margin: 0 }}>
               {!draft.nodes.some((n) => n.kind === 'function-input') && <button onClick={() => update((d) => ({ ...d, ...withFunctionBoundary(d, d.id) }))}>외부 Input 추가</button>}
-              {!!graphRuns.length && <><select aria-label="표시할 실행" value={run?.runId ?? ''} onChange={(e) => setSelectedRun(e.target.value)}>{graphRuns.map((r) => <option key={r.runId} value={r.runId}>{r.sources?.map((s) => s.title).join(', ') || r.title} · {RUN_LABEL[r.status]} · {new Date(r.started).toLocaleTimeString()}</option>)}</select><button onClick={() => run && automation.inspect(run.runId)}>실행 상세</button></>}
+              {!!graphRuns.length && <><select aria-label="표시할 실행" value={run?.runId ?? ''} onChange={(e) => setSelectedRun(e.target.value)}>{graphRuns.map((r) => <option key={r.runId} value={r.runId}>{r.sources?.map((s) => s.title).join(', ') || r.title} ({RUN_LABEL[r.status]}, {new Date(r.started).toLocaleTimeString()})</option>)}</select><button onClick={() => run && automation.inspect(run.runId)}>실행 상세</button></>}
               <button className="ghost" title="패널 크기 초기화" onClick={layout.reset}>레이아웃 초기화</button>
                 <button disabled={!!draft.template} onClick={() => void start(true)}>예약</button>
                 <button className="primary" disabled={!!draft.template} title={draft.template ? '함수는 작업 그래프에서 호출해 실행합니다' : '입력과 실행 환경을 지정합니다'} onClick={() => void start()}>
@@ -729,7 +833,7 @@ export default function PipelineEditor({ tabs, onShowTerminal }: { tabs: Termina
                 .filter((t) => t.status === '대기' || t.status === '진행')
                 .map((t) => (
                   <option key={t.id} value={t.id}>
-                    {t.id} · {t.title}
+                    {t.id} {t.title}
                   </option>
                 ))}
             </select>
@@ -762,7 +866,7 @@ export default function PipelineEditor({ tabs, onShowTerminal }: { tabs: Termina
             <div className="small">
               <Badge kind={run.status === 'done' ? 'pass' : run.status === 'failed' ? 'fail' : ''}>{RUN_LABEL[run.status]}</Badge>{' '}
               <span className="muted">
-                {Object.values(run.nodes).filter((n) => n.status === 'done').length}/{Object.keys(run.nodes).length} 완료 · {new Date(run.started).toLocaleTimeString()} 시작
+                {Object.values(run.nodes).filter((n) => n.status === 'done').length}/{Object.keys(run.nodes).length} 완료, {new Date(run.started).toLocaleTimeString()} 시작
               </span>
             </div>
           )}
@@ -831,7 +935,7 @@ export default function PipelineEditor({ tabs, onShowTerminal }: { tabs: Termina
               {selEdge && (
                 <>
                   <h4>
-                    {nm(selEdge.from)} → {nm(selEdge.to)}
+                    {nm(selEdge.from)}에서 {nm(selEdge.to)}까지
                   </h4>
                   <div className="small muted">
                     {selEdge.pin === 'data'
@@ -1038,7 +1142,7 @@ function SearchMenu({ at, items, title, onPick, onClose }: { at: { x: number; y:
               <div className={`pipe-menu-item ${idx === cur ? 'on' : ''}`} onMouseEnter={() => setCur(idx)} onMouseDown={(e) => (e.preventDefault(), onPick(i))}>
                 <span className="pipe-menu-swatch" style={{ background: KIND_COLOR[i.kind] }} />
                 {i.label}
-                {i.group !== '실행' && i.group !== '데이터' && <span className="small muted"> · {KIND_LABEL[i.kind]}</span>}
+                {i.group !== '실행' && i.group !== '데이터' && <span className="small muted"> {KIND_LABEL[i.kind]}</span>}
               </div>
             </div>
           )
@@ -1126,7 +1230,7 @@ function SessionField({ kind, value, disabled, onChange }: { kind: 'claude' | 'c
   }
   useEffect(load, [kind])
   const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-  const label = (s: AgentSession) => `${s.name || s.firstPrompt.split('\n')[0].slice(0, 60) || '(이름 없는 세션)'} · ${when(s.updatedAt)} (${s.messages})`
+  const label = (s: AgentSession) => `${s.name || s.firstPrompt.split('\n')[0].slice(0, 60) || '(이름 없는 세션)'} (${when(s.updatedAt)}, 메시지 ${s.messages}개)`
   const missing = !!value && !!list && !list.some((s) => s.id === value)
   return (
     <div className="field">
@@ -1173,8 +1277,8 @@ function TerminalField({ terminals, value, disabled, label = '사용할 터미�
   const available = terminals.filter((t) => isAgent(t) && t.exited === undefined)
   return <select aria-label={label} value={value ?? ''} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
     <option value="">열려 있는 터미널을 고르세요</option>
-    {value && !available.some((t) => t.id === value) && <option value={value}>닫힌 터미널 · 다시 선택하세요</option>}
-    {available.map((t) => <option key={t.id} value={t.id}>{t.title} · {KIND_LABEL[t.kind]}{t.activity === 'working' ? ' (작업 중)' : ''}</option>)}
+    {value && !available.some((t) => t.id === value) && <option value={value}>닫힌 터미널, 다시 선택하세요</option>}
+    {available.map((t) => <option key={t.id} value={t.id}>{t.title} ({KIND_LABEL[t.kind]}{t.activity === 'working' ? ', 작업 중' : ''})</option>)}
   </select>
 }
 
@@ -1182,11 +1286,11 @@ function FunctionValues({ node, params, draft, env, locked, onPatch }: { node: P
   return <>{params.map((param, index) => {
     const linked = draft.edges.some((e) => e.to === node.id && isDataEdge(draft, e) && (e.toPort ?? params[0]?.id) === param.id)
     const kind = sourceKind(param.type)
-    const options = kind === 'task' ? env.tasks.filter(isOpenTask).map((t) => ({ id: t.id, title: t.title, detail: `${t.id} · ${t.status}`, search: t.body }))
+    const options = kind === 'task' ? env.tasks.filter(isOpenTask).map((t) => ({ id: t.id, title: t.title, detail: `${t.id} ${t.status}`, search: t.body }))
       : kind === 'spec' ? env.specs.map((s) => ({ id: s.id, title: s.title, search: s.content }))
-      : kind === 'feature' ? env.specs.flatMap((s) => s.features.map((f) => ({ id: `${s.id}#${f.id}`, title: f.name, detail: `${s.title} · ${f.id}`, search: `${f.purpose} ${f.acs.map((a) => a.text).join(' ')}` }))) : null
+      : kind === 'feature' ? env.specs.flatMap((s) => s.features.map((f) => ({ id: `${s.id}#${f.id}`, title: f.name, detail: `${s.title} ${f.id}`, search: `${f.purpose} ${f.acs.map((a) => a.text).join(' ')}` }))) : null
     return <div className="field" key={param.id}>
-      <label>{param.name} · {PARAM_TYPE_NAME[param.type]}{linked ? ' (핀으로 연결됨)' : ''}</label>
+      <label>{param.name} ({PARAM_TYPE_NAME[param.type]}{linked ? ', 핀으로 연결됨' : ''})</label>
       {param.type === 'terminal'
         ? linked ? <div className="small muted">연결된 터미널을 사용합니다.</div> : <TerminalField terminals={env.terminals} label={`${param.name} 기본값`} disabled={locked} value={node.values?.[param.id]} onChange={(id) => onPatch({ values: { ...node.values, [param.id]: id } })} />
         : options ? linked ? <div className="small muted">연결된 {PARAM_TYPE_NAME[param.type]} 값을 사용합니다.</div> : <SourcePicker key={`${node.id}:${param.id}:${param.type}`} label={`${param.name} 기본값`} options={options} multiple={isListShape(param.type)} disabled={locked} value={node.values?.[param.id] ?? ''} onChange={(value) => onPatch({ values: { ...node.values, [param.id]: value } })} />
@@ -1350,7 +1454,7 @@ function NodePanel({
         <FunctionValues node={node} params={functionParams(node, env).inputs} draft={draft} env={env} locked={locked} onPatch={onPatch} />
       </>}
       <div className="small muted" title="이름을 바꿔도 이어진 선은 그대로입니다">
-        {isData(node) ? `데이터 노드 (${SHAPE_NAME[dataShape(node)]})` : '액션 노드'} · {KIND_LABEL[node.kind]}
+        {KIND_LABEL[node.kind]} {isData(node) ? `데이터 노드 (${SHAPE_NAME[dataShape(node)]})` : '액션 노드'}
       </div>
       {status && <Badge kind={status === 'done' ? 'pass' : status === 'failed' ? 'fail' : ''}>{STATUS_LABEL[status]}</Badge>}
       {runs.length > 0 && (
@@ -1415,7 +1519,7 @@ function NodePanel({
                 value={node.tabTitle ?? ''}
                 maxLength={100}
                 disabled={locked}
-                placeholder={`${{ shell: '터미널', claude: 'Claude Code', codex: 'Codex' }[node.kind as 'shell' | 'claude' | 'codex']} · ${node.name || node.id}`}
+                placeholder={`${{ shell: '터미널', claude: 'Claude Code', codex: 'Codex' }[node.kind as 'shell' | 'claude' | 'codex']} ${node.name || node.id}`}
                 onChange={(e) => onPatch({ tabTitle: e.target.value || undefined })}
               />
               <div className="small muted">새 탭으로 열 때 위 탭에 보일 이름이에요. 비우면 종류와 노드 이름을 씁니다.{node.session ? ' 선택한 세션의 탭이 이미 열려 있으면 그 탭을 그대로 써요.' : ''}</div>
@@ -1427,7 +1531,7 @@ function NodePanel({
             <div className="small muted">선택한 상대와 같은 실행 안에서 메시지를 주고받습니다. 실행 순서는 바뀌지 않습니다. 동시에 협업하려면 시작에서 각 노드로 실행 선을 연결하세요.</div>
             {draft.nodes.filter((peer) => isAgent(peer) && peer.id !== node.id).map((peer) => {
               const selected = messagePeers(draft, node.id).map((n) => n.id)
-              return <label key={peer.id} className="small"><input type="checkbox" checked={selected.includes(peer.id)} disabled={locked} onChange={(e) => onPatch({ peers: e.target.checked ? [...selected, peer.id] : selected.filter((id) => id !== peer.id) })} /> {nodeName(peer)} · {KIND_LABEL[peer.kind]}</label>
+              return <label key={peer.id} className="small"><input type="checkbox" checked={selected.includes(peer.id)} disabled={locked} onChange={(e) => onPatch({ peers: e.target.checked ? [...selected, peer.id] : selected.filter((id) => id !== peer.id) })} /> {nodeName(peer)} ({KIND_LABEL[peer.kind]})</label>
             })}
             {!draft.nodes.some((peer) => isAgent(peer) && peer.id !== node.id) && <div className="small muted">연결할 Claude 또는 Codex 노드를 추가하세요.</div>}
             <div className="small muted">작업 중 수신 도구로 메시지를 확인하며, 수신 대기 중에는 도착 즉시 전달됩니다. 작업 완료·중지 시 연결이 닫힙니다.</div>
@@ -1491,7 +1595,7 @@ function NodePanel({
       {node.kind === 'text' &&
         (inputs.length > 0 ? (
           <div className="field">
-            <label>글 (입력 {inputs.join(', ')}에서 들어온 글을 그대로 내보냅니다 · 고칠 수 없음)</label>
+            <label>글 (입력 {inputs.join(', ')}에서 들어온 글을 그대로 내보냅니다. 고칠 수 없습니다)</label>
             <textarea className="task-body" value={preview} readOnly disabled title="입력 선을 끊으면 직접 적을 수 있습니다" />
           </div>
         ) : (
@@ -1504,7 +1608,7 @@ function NodePanel({
       {node.kind === 'list' &&
         (inputs.length > 0 ? (
           <div className="field">
-            <label>항목 {listItems.length}개 (입력 {inputs.join(', ')}에서 들어온 데이터를 항목으로 모읍니다 · 고칠 수 없음)</label>
+            <label>항목 {listItems.length}개 (입력 {inputs.join(', ')}에서 들어온 데이터를 항목으로 모읍니다. 고칠 수 없습니다)</label>
             <ol className="pipe-list-items small">
               {listItems.map((t, i) => (
                 <li key={i}>{short(t, 60)}</li>
@@ -1548,9 +1652,9 @@ function NodePanel({
       {(node.kind === 'task' || node.kind === 'complete') && (
         <div className="field">
           <label>{node.kind === 'task' ? '가져올 할 일' : '완료할 할 일 (이어진 할 일 노드도 완료합니다)'}</label>
-          <SourcePicker key={node.id} label={node.kind === 'task' ? '가져올 할 일' : '완료할 할 일'} options={env.tasks.filter(isOpenTask).map((t) => ({ id: t.id, title: t.title, detail: `${t.id} · ${t.status}`, search: t.body }))} value={node.ref ?? ''} disabled={locked} onChange={(value) => onPatch({ ref: value || undefined })} />
+          <SourcePicker key={node.id} label={node.kind === 'task' ? '가져올 할 일' : '완료할 할 일'} options={env.tasks.filter(isOpenTask).map((t) => ({ id: t.id, title: t.title, detail: `${t.id} ${t.status}`, search: t.body }))} value={node.ref ?? ''} disabled={locked} onChange={(value) => onPatch({ ref: value || undefined })} />
           {node.ref && !task && <div className="small" style={{ color: 'var(--bad)' }}>할 일을 찾을 수 없습니다 ({node.ref})</div>}
-          {linkedTasks.length > 0 && <div className="small muted">이어진 할 일: {linkedTasks.map((n) => n.kind === 'task' ? `${n.ref} · ${env.tasks.find((t) => t.id === n.ref)?.title ?? nodeName(n)}` : `${nodeName(n)} (Task)`).join(', ')}</div>}
+          {linkedTasks.length > 0 && <div className="small muted">이어진 할 일: {linkedTasks.map((n) => n.kind === 'task' ? `${n.ref} ${env.tasks.find((t) => t.id === n.ref)?.title ?? nodeName(n)}` : `${nodeName(n)} (Task)`).join(', ')}</div>}
         </div>
       )}
 
@@ -1600,8 +1704,8 @@ function NodePanel({
           <SourcePicker key={node.id} label={KIND_LABEL[node.kind]} value={node.ref ?? ''} disabled={locked} onChange={(value) => onPatch({ ref: value || undefined })} options={env.specs.flatMap<SourceOption>((s) => node.kind === 'spec'
             ? [{ id: s.id, title: s.title, search: s.content }]
             : s.features.flatMap((f) => node.kind === 'feature'
-              ? [{ id: `${s.id}#${f.id}`, title: f.name, detail: `${s.title} · ${f.id}`, search: `${f.purpose} ${f.acs.map((a) => a.text).join(' ')}` }]
-              : f.acs.map((a) => ({ id: `${s.id}#${a.id}`, title: a.text, detail: `${s.title} · ${f.name} · AC${a.num}` }))))} />
+              ? [{ id: `${s.id}#${f.id}`, title: f.name, detail: `${s.title} ${f.id}`, search: `${f.purpose} ${f.acs.map((a) => a.text).join(' ')}` }]
+              : f.acs.map((a) => ({ id: `${s.id}#${a.id}`, title: a.text, detail: `${s.title} ${f.name} AC${a.num}` }))))} />
           {node.ref && !(node.kind === 'spec' ? target.spec : node.kind === 'feature' ? target.feature : target.ac) && (
             <div className="small" style={{ color: 'var(--bad)' }}>
               {KIND_LABEL[node.kind]}을(를) 찾을 수 없습니다 ({node.ref})
@@ -1612,7 +1716,7 @@ function NodePanel({
 
       {inner.length > 0 && (
         <div className="field">
-          <label>꺼내기 ({node.kind === 'spec' ? '기능' : node.kind === 'list' ? '항목' : node.kind === 'feature' ? '수용 기준' : '필드'}를 새 데이터 노드로 · 출력 핀을 빈 곳에 놓아도 됩니다)</label>
+          <label>꺼내기 ({node.kind === 'spec' ? '기능' : node.kind === 'list' ? '항목' : node.kind === 'feature' ? '수용 기준' : '필드'}를 새 데이터 노드로 꺼냅니다. 출력 핀을 빈 곳에 놓아도 됩니다)</label>
           <div className="pipe-inner">
             {inner.map((v, i) => (
               <button key={v.ref ?? i}className="ghost" disabled={locked} title={v.label} onClick={() => onExtract(v)}>
@@ -1631,11 +1735,14 @@ function NodePanel({
       )}
 
       <div className="small muted">
-        들어옴: {inputs.length ? inputs.join(', ') : '없음'} · 나감: {outputs.length ? outputs.join(', ') : '없음'}
+        들어옴: {inputs.length ? inputs.join(', ') : '없음'}
+      </div>
+      <div className="small muted">
+        나감: {outputs.length ? outputs.join(', ') : '없음'}
       </div>
       <div className="row">
         <button disabled={locked || node.kind === 'function-output'} onClick={onConnect}>
-          → 이어 줄 노드 고르기
+          이어 줄 노드 고르기
         </button>
         {!isData(node) && node.kind !== 'function-output' && (
           <select value="" disabled={locked} onChange={(e) => e.target.value && onAddAfter(e.target.value as NodeKind)}>
@@ -1703,9 +1810,9 @@ function Canvas({
 
   useEffect(() => {
     if (!ref.current) return
-    const accent = dark ? '#3fbfae' : '#0b7a70'
-    const execColor = dark ? '#e4e7ec' : '#3d4454'
-    const bg = dark ? '#1c2026' : '#ffffff'
+    const theme = cardTheme(dark)
+    const accent = theme.accent
+    const execColor = theme.exec
     const instance = cytoscape({
       container: ref.current,
       minZoom: 0.25,
@@ -1715,31 +1822,25 @@ function Canvas({
           selector: 'node',
           style: {
             shape: 'round-rectangle',
-            'background-color': 'data(color)',
-            'background-opacity': 0.16,
-            'border-width': 1.5,
-            'border-color': 'data(color)',
-            label: 'data(label)',
-            'text-wrap': 'wrap',
-            'text-valign': 'center',
-            color: dark ? '#e4e7ec' : '#1c2230',
-            'font-family': 'Pretendard Variable, Pretendard, sans-serif',
-            'font-size': 11,
+            'corner-radius': CARD_RADIUS,
+            'background-color': theme.panel,
+            'background-opacity': 1,
+            'border-width': 1,
+            'border-color': dark ? '#2c323d' : '#d5d9e0',
+            label: '',
             width: EXEC_W,
             height: EXEC_H,
-            'text-margin-y': 2,
             'bounds-expansion': PIN
-          }
+          } as unknown as cytoscape.Css.Node
         },
-        { selector: 'node[?data]', style: { height: DATA_H, width: DATA_W, 'border-style': 'dashed', 'background-opacity': 0.12 } },
-        ...NODE_KINDS_UI.map((k) => ({ selector: `node[kind = "${k}"]`, style: pinStyle(pinsOf(k), execColor, bg) as unknown as cytoscape.Css.Node })),
-        { selector: 'node[kind = "template"]', style: { 'border-width': 3, 'border-style': 'double' } },
-        { selector: 'node.running, node.starting', style: { 'border-width': 3.5, 'border-color': accent, 'background-opacity': 0.32 } },
-        { selector: 'node.done', style: { 'border-color': '#5a8f2e', 'border-width': 2.5 } },
-        { selector: 'node.failed', style: { 'border-color': '#c53030', 'border-width': 3 } },
+        { selector: 'node[?data]', style: { height: DATA_H, width: DATA_W } },
+        ...NODE_KINDS_UI.map((k) => ({ selector: `node[kind = "${k}"]`, style: pinStyle(pinsOf(k), execColor, theme.panel) as unknown as cytoscape.Css.Node })),
+        // 실행 중인 노드는 강조색 테두리와 은은한 빛, 실패는 빨간 테두리. 완료는 머리 띠의 꼬리표로 충분하다
+        { selector: 'node.running, node.starting', style: { 'border-width': 2, 'border-color': accent, 'underlay-color': accent, 'underlay-opacity': 0.18, 'underlay-padding': 5, 'underlay-shape': 'round-rectangle' } as unknown as cytoscape.Css.Node },
+        { selector: 'node.failed', style: { 'border-color': theme.bad, 'border-width': 2 } },
         { selector: 'node.skipped', style: { opacity: 0.45 } },
         { selector: 'node.unused', style: { opacity: 0.4 } },
-        { selector: 'node[kind = "start"]', style: { shape: 'round-rectangle', width: 110, height: 40, 'background-opacity': 0.3, 'font-weight': 'bold' } },
+        { selector: 'node[kind = "start"]', style: { width: 110, height: 40 } },
         { selector: 'node.sel', style: { 'overlay-color': accent, 'overlay-opacity': 0.12, 'overlay-padding': 6 } },
         // 상세 패널의 sel과 별개로 Shift+클릭·영역 선택된 모든 노드에 외곽선을 표시한다.
         { selector: 'node:selected', style: { 'outline-color': accent, 'outline-width': 2, 'outline-offset': 4 } },
@@ -1772,6 +1873,8 @@ function Canvas({
         { selector: 'edge.boolean', style: { 'line-color': BOOL_COLOR, width: 2 } },
         { selector: 'edge.number', style: { 'line-color': NUMBER_COLOR, width: 2 } },
         { selector: 'edge.message', style: { 'line-color': '#9b6ac4', 'line-style': 'dashed', 'curve-style': 'bezier', 'source-endpoint': 'outside-to-node', 'target-endpoint': 'outside-to-node', 'source-arrow-shape': 'triangle', 'target-arrow-shape': 'triangle', 'source-arrow-color': '#9b6ac4', 'target-arrow-color': '#9b6ac4', label: '대화', 'font-size': 10, color: dark ? '#d0a9ef' : '#7840a4', width: 1.5 } },
+        // 지금 실행 중인 노드로 들어가는 실행 선은 흐르는 점선으로 그린다
+        { selector: 'edge.live', style: { 'line-color': accent, 'line-style': 'dashed', 'line-dash-pattern': [8, 6] } as unknown as cytoscape.Css.Edge },
         { selector: 'edge.sel, edge.hover', style: { 'line-color': accent, width: 3.4 } },
         { selector: '.eh-ghost-edge, edge.eh-preview', style: { 'line-color': '#d0702a', 'line-style': 'dashed', width: 2 } },
         { selector: '.eh-ghost-edge.eh-preview-active', style: { opacity: 0 } }
@@ -1900,7 +2003,15 @@ function Canvas({
     fitted.current = null
     const resize = new ResizeObserver(() => instance.resize())
     resize.observe(ref.current)
+    let dash = 0
+    const flow = setInterval(() => {
+      const live = instance.edges('.live')
+      if (!live.length) return
+      dash = (dash - 1) % 14
+      live.style('line-dash-offset', dash)
+    }, 50)
     return () => {
+      clearInterval(flow)
       resize.disconnect()
       instance.destroy()
       cy.current = null
@@ -1920,15 +2031,15 @@ function Canvas({
       c.nodes().not('.eh-ghost').forEach((n) => void (ids.has(n.id()) || n.remove()))
       for (const n of draft.nodes) {
         const st = live && !live.has(n.id) ? 'unused' : nodeStatus(run, n.id)
-        const label = nodeLabel(n, env, draft)
+        const theme = cardTheme(dark)
+        const text = nodeText(n, env, draft)
         const functional = isPortNode(n)
         const pins = functional ? functionGeometry(n, env).pins : pinsOf(n.kind)
-        const data = { id: n.id, kind: n.kind, data: isData(n), label: functional ? '' : label, pins, color: KIND_COLOR[n.kind] }
+        const data = { id: n.id, kind: n.kind, data: isData(n), label: functional ? '' : nodeLabel(text), pins, color: KIND_COLOR[n.kind] }
         let el = c.getElementById(n.id)
         if (el.empty()) el = c.add({ group: 'nodes', data, position: { x: n.x ?? 0, y: n.y ?? 0 } })
         else el.data(data)
-        const color = dark ? '#e4e7ec' : '#3d4454', background = dark ? '#1c2026' : '#ffffff'
-        el.style((functional ? functionStyle(n, env, color, background) : { ...pinStyle(pins, color, background), label, width: n.kind === 'start' ? 110 : isData(n) ? DATA_W : EXEC_W, height: n.kind === 'start' ? 40 : isData(n) ? DATA_H : EXEC_H }) as unknown as cytoscape.Css.Node)
+        el.style(cardStyle(n, env, text, st === 'unused' || st === 'waiting' ? undefined : st, theme) as unknown as cytoscape.Css.Node)
         const selected = !!sel && 'node' in sel && sel.node === n.id
         el.classes([...el.classes().filter((name) => name.startsWith('eh-')), st ?? '', selected ? 'sel' : '', connectFrom === n.id ? 'source' : ''].filter(Boolean))
       }
@@ -1940,7 +2051,10 @@ function Canvas({
         let el = c.getElementById(id)
         if (el.empty()) el = c.add({ group: 'edges', data: { id, source: e.from, target: e.to, pin: e.pin, fromPort: e.fromPort, toPort: e.toPort } })
         const s = !!sel && 'edge' in sel && sameEdge(sel.edge, e)
-        el.classes([...(isDataEdge(draft, e) ? ['data', edgeShape(draft, e, env)] : []), ...(s ? ['sel'] : [])])
+        const data = isDataEdge(draft, e)
+        const into = nodeStatus(run, e.to)
+        const live = !data && (into === 'running' || into === 'starting')
+        el.classes([...(data ? ['data', edgeShape(draft, e, env)] : []), ...(live ? ['live'] : []), ...(s ? ['sel'] : [])])
       }
       for (const edge of messages) if (c.getElementById(edge.id).empty()) c.add({ group: 'edges', data: edge, classes: 'message' })
     })
@@ -1967,9 +2081,15 @@ function Canvas({
   )
 }
 
-function nodeLabel(n: PipeNode, env: Env, draft: Draft): string {
+/** 노드 카드에 적을 이름, 꼬리표, 본문. 꼬리표는 종류와 세션 방식이고 실행 중에는 상태가 대신 보인다 */
+function nodeText(n: PipeNode, env: Env, draft: Draft): NodeText {
   const name = nodeName(n)
-  const head = `${name}${name.startsWith(KIND_LABEL[n.kind]) ? '' : ` · ${KIND_LABEL[n.kind]}`}${n.terminal === 'continue' && AGENT_KINDS.includes(n.kind) ? ' (이어서)' : n.session ? ' (세션 불러옴)' : ''}`
+  const library = n.kind === 'template' ? env.library.find((p) => p.id === n.ref)?.title : undefined
+  const generic = name.startsWith(KIND_LABEL[n.kind])
+  const title = n.kind === 'template' && generic ? (library ?? '함수 선택') : name
+  const session = n.terminal === 'continue' && AGENT_KINDS.includes(n.kind) ? '이어서' : n.session ? '세션 불러옴' : ''
+  const kind = n.kind === 'compare' ? COMPARE_OPS[n.operation ?? 'eq'] : n.kind === 'template' ? (generic ? KIND_LABEL.template : (library ?? '함수 선택')) : generic ? '' : KIND_LABEL[n.kind]
+  const tag = [kind, session].filter(Boolean).join(' ')
   let body = ''
   if (n.kind === 'terminal') body = env.terminals.find((t) => t.id === n.ref)?.title ?? '(터미널 선택)'
   else if (n.kind === 'template') body = env.library.find((p) => p.id === n.ref)?.title ?? '(함수 없음)'
@@ -2003,15 +2123,16 @@ function nodeLabel(n: PipeNode, env: Env, draft: Draft): string {
     const from = draft.edges.filter((e) => e.to === n.id).map((e) => e.from)
     const filled = (n.items ?? []).filter((t) => t.trim())
     body = from.length
-      ? `← ${from.map((id) => nodeName(draft.nodes.find((x) => x.id === id) ?? { id })).join(', ')}`
+      ? `${from.map((id) => nodeName(draft.nodes.find((x) => x.id === id) ?? { id })).join(', ')}에서 받음`
       : filled.length
-        ? `${filled.length}개 · ${filled[0]}`
+        ? `${filled[0]}${filled.length > 1 ? ` 외 ${filled.length - 1}개` : ''}`
         : ''
   }
   else if (n.kind === 'start') body = '실행하면 여기서 시작'
   else {
     const from = draft.edges.filter((e) => e.to === n.id).map((e) => e.from)
-    body = n.kind === 'text' && from.length ? `← ${from.map((id) => nodeName(draft.nodes.find((x) => x.id === id) ?? { id })).join(', ')}` : n.text
+    body = n.kind === 'text' && from.length ? `${from.map((id) => nodeName(draft.nodes.find((x) => x.id === id) ?? { id })).join(', ')}에서 받음` : n.text
   }
-  return `${head}\n${short(body) || '(비어 있음)'}`
+  return { title, tag, body: short(body, 80) || '(비어 있음)' }
 }
+const nodeLabel = (t: NodeText) => `${t.title}${t.tag ? ` (${t.tag})` : ''}\n${t.body}`

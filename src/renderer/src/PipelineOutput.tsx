@@ -42,7 +42,7 @@ export function PipelineOutput({ run, nodes, onSelect, height, onResize }: { run
         const kind = state.kind ? KIND_NAME[state.kind] : '출력'
         return <article key={id} className="pipe-console-entry">
           <div className="row">
-            <span className="small muted">{state.outputAt ? new Date(state.outputAt).toLocaleTimeString() : ''} · {kind}</span>
+            <span className="small muted">{kind} {state.outputAt ? new Date(state.outputAt).toLocaleTimeString() : ''}</span>
             <button className="ghost pipe-console-source" disabled={!source} title="출력한 노드 선택" onClick={() => source && onSelect(source)}>{state.name ?? kind}</button>
             {state.status === 'failed' && <span className="small" style={{ color: 'var(--bad)' }}>실패</span>}
             <button className="ghost" aria-label={`${state.name ?? kind} 출력 복사`} onClick={() => void copy(state.output!)}>복사</button>

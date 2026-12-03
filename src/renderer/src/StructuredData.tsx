@@ -14,7 +14,7 @@ function TypeSelect({ value, label, disabled, onChange }: { value?: FieldType; l
 
 function TypeDetails({ value, path, disabled, onChange }: { value: OutputType; path: string; disabled: boolean; onChange: (value: OutputType) => void }) {
   return <>
-    <textarea aria-label={`${path} Description`} rows={2} placeholder="Description — expected value and formatting rules" value={value.description} disabled={disabled} onChange={(event) => onChange({ ...value, description: event.target.value })} />
+    <textarea aria-label={`${path} Description`} rows={2} placeholder="Expected value and formatting rules" value={value.description} disabled={disabled} onChange={(event) => onChange({ ...value, description: event.target.value })} />
     {value.type === 'object' && <fieldset className="pipe-output-nested">
       <legend>Properties</legend>
       {!value.fields?.length && <p className="small muted">Any properties are allowed until fields are added.</p>}

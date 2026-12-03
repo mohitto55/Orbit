@@ -37,7 +37,7 @@ function values(node: PipeNode, graph: Graph, env: Env, run: RunState | undefine
   if (['start', 'complete', 'function-input', 'function-output'].includes(node.kind)) return []
   if (!states.length) return [{ id: node.id, name: nodeName(node), source: '실행 결과', message: '실행하면 결과가 여기에 표시됩니다.' }]
   return [...states].sort(([, a], [, b]) => (a.outputOrder ?? 0) - (b.outputOrder ?? 0)).map(([id, state]) => ({
-    id, name: state.name ?? nodeName(node), source: `최근 실행 · ${state.status === 'done' ? '완료' : statusText(state)}`,
+    id, name: state.name ?? nodeName(node), source: `최근 실행 (${state.status === 'done' ? '완료' : statusText(state)})`,
     ...(state.output !== undefined ? { value: state.structuredOutput ?? state.output, raw: state.output, error: state.status === 'failed', message: state.status === 'failed' ? state.message : undefined }
       : state.conditionResult !== undefined ? { value: state.conditionResult, raw: String(state.conditionResult) }
       : { message: state.message ?? (state.status === 'done' ? '이 실행에는 출력값이 없습니다.' : `${statusText(state)}: 결과가 아직 없습니다.`) })
@@ -64,7 +64,7 @@ export function PipelineValue({ node, graph, env, run, states }: { node: PipeNod
         <button className="ghost" disabled={entry.raw === undefined} onClick={() => void copy()}>복사</button>
       </div>
     </div>
-    <div className="small muted">{entry.source}{Array.isArray(entry.value) ? ` · ${entry.value.length} items` : ''}</div>
+    <div className="small muted">{entry.source}{Array.isArray(entry.value) ? `, ${entry.value.length} items` : ''}</div>
     {entries.length > 1 && <select aria-label="값을 볼 실행 항목" value={entry.id} onChange={(event) => setSelected(event.target.value)}>
       {entries.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
     </select>}

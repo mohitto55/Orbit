@@ -33,6 +33,23 @@ Use non-user-triggered motion sparingly and deliberately, only to draw attention
 
 Consider written content carefully. Often a design brief may not contain real content, and it's up to you to come up with copy and placeholder content. Copy can make a design feel as templated as the design itself. See the below section on writing for more guidance.
 
+## Orbit 규칙: 구분 기호로 글자를 잇지 않는다 (사용자 지시)
+
+사용자는 아래 기호를 "AI 슬롭"으로 보고 없애라고 했다. 화면 글자, 노드·핀 이름, 버튼, 배지, 툴팁, 시안 모두에 적용한다.
+
+- 가운뎃점 `·`로 메타 정보 잇기 금지: `target · Task`, `완료 · 2분 14초`, `Claude · 새 세션`
+- 하이픈·대시 `-` `–` `—`로 이름과 설명 잇기 금지: `리뷰 — 실행 중`, `A - 블루프린트`
+- 화살표 `→` `←`를 글자 장식으로 쓰기 금지: `구현 → 리뷰`, `← 구현 지침`, 버튼 끝의 `→`
+
+대신 이렇게 한다.
+
+- 이름과 타입·상태처럼 성격이 다른 정보는 기호 대신 **시각적으로 나눈다**: 따로 놓인 꼬리표, 흐린 색·작은 글씨의 보조 글자(`조건` + 흐린 `Bool`), 오른쪽 정렬 배지, 상태 점.
+- 연결 관계는 문장으로 쓴다: `구현 지침에서 받음`, `첫 항목 외 2개`.
+- 꼭 묶어야 하면 괄호를 쓴다: `구현 (이어서)`.
+- 실제 기호가 의미인 곳(코드, 파일 경로, 수식, 날짜 범위 `14:02-14:05`, 단축키 `Alt+↑`)은 예외다.
+
+새 화면이나 시안을 넘기기 전에 이 기호들을 검색해서 남은 것이 없는지 확인한다.
+
 ## Process: plan, review against the brief, build, critique
 
 For calibration, AI-generated design right now clusters around some traits:

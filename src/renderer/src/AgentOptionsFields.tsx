@@ -23,7 +23,7 @@ export function AgentOptionsFields({ kind, value, disabled, showEffort = true, o
       <label htmlFor={`${id}-effort`}>Effort</label>
       <select id={`${id}-effort`} aria-label="Effort" disabled={disabled} value={value.effort ?? ''} onChange={(e) => onChange({ effort: e.target.value as AgentEffort || undefined })}>
         <option value="">기존 세션 / CLI 기본값</option>
-        {value.effort && !efforts.includes(value.effort) && <option value={value.effort} disabled>{value.effort} · 이 모델에서 지원하지 않음</option>}
+        {value.effort && !efforts.includes(value.effort) && <option value={value.effort} disabled>{value.effort} (이 모델에서 지원하지 않음)</option>}
         {efforts.map((effort) => <option key={effort} value={effort}>{effort}</option>)}
       </select>
     </div>}
