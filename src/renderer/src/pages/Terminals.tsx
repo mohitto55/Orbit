@@ -545,7 +545,7 @@ export default function Terminals({ visible, focus, onGraphs }: { visible: boole
           {accounts.filter((row) => row.provider === switching.kind && row.id !== (tabs.find((tab) => tab.id === switching.sourceId)?.accountId ?? defaultAccountId(switching.kind))).map((row) => <option key={row.id} value={row.id} disabled={!row.enabled}>{row.label}{row.enabled ? ` · ${remainingQuota(row)}` : ' · 사용 중지'}</option>)}
         </select></div>
         {!targetAccount && <p role="alert">선택한 계정이 등록 해제되었습니다. 다른 계정을 선택하세요.</p>}
-        {targetBlock && <p role="alert">새 작업 실행 보류: {targetBlock.message}{targetBlock.retryAt ? ` · 다시 시도: ${new Date(targetBlock.retryAt).toLocaleString()}` : ''}. 계정·쿼터에서 로그인하거나 사용량을 새로고침할 수 있습니다.</p>}
+        {targetBlock && <p role="alert">새 작업 실행 보류: {targetBlock.message}{targetBlock.retryAt ? ` · 다시 시도: ${new Date(targetBlock.retryAt).toLocaleString()}` : ''}. 계정·사용량에서 로그인하거나 사용량을 새로고침할 수 있습니다.</p>}
         <div className="row end"><button disabled={opening} onClick={() => setSwitching(null)}>취소</button><button className="primary" disabled={opening || !targetAccount || !!targetBlock} onClick={() => void openUnderOtherAccount()}>{opening ? '여는 중…' : '새 터미널 열기'}</button></div>
       </Modal>}
     </div>

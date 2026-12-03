@@ -69,7 +69,7 @@ it('특정 할일의 빈 실행 기록을 본 뒤 자동화 메뉴를 누르면 
 })
 
 it('상태 이벤트가 계속 들어와도 실행 목록 갱신을 미루지 않는다', async () => {
-  await act(async () => root.render(createElement(Automation, { refreshKey: 0, go() {}, reloadBadges() {}, onSelectAccount: async () => {}, changingAccount: false })))
+  await act(async () => root.render(createElement(Automation, { refreshKey: 0, go() {}, reloadBadges() {} })))
   expect(host.querySelector('.run-table')).toBeNull()
   runs = [run()]
   for (let i = 0; i < 4; i++) await act(async () => { emit(runs[0]); await vi.advanceTimersByTimeAsync(50) })

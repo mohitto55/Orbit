@@ -7,7 +7,12 @@ import { promises as fs } from 'node:fs'
 
 async function openTab(orbit: Orbit, name: string) {
   await orbit.page.locator('nav').getByRole('button', { name: '자동화', exact: true }).click()
-  await orbit.page.locator('.automation-page > .row .seg').getByRole('button', { name, exact: true }).click()
+  const tabs = orbit.page.locator('.automation-page > .row .seg')
+  await expect(tabs.getByRole('button')).toHaveText(['실행', '그래프', '예약'])
+  await tabs.getByRole('button', { name, exact: true }).click()
+}
+async function openAccounts(orbit: Orbit) {
+  await orbit.page.locator('nav').getByRole('button', { name: '계정·사용량', exact: true }).click()
 }
 async function graph(orbit: Orbit) {
   return savePipeline(orbit.ctx, { title: '예약 검증 그래프', nodes: [
@@ -287,7 +292,7 @@ test('예약한 시각에 실제 그래프를 한 번 실행하고 실행 기록
 })
 
 test('계정을 등록하고 쿼터 정책을 저장한 뒤 예약의 실행 계정으로 선택한다', async ({ orbit }) => {
-  await graph(orbit); await openTab(orbit, '계정·쿼터')
+  await graph(orbit); await openAccounts(orbit)
   await orbit.page.getByRole('button', { name: '계정 등록', exact: true }).click()
   await orbit.page.getByLabel('제공자', { exact: true }).selectOption('codex')
   await orbit.page.getByLabel('계정 이름', { exact: true }).fill('업무 Codex')
@@ -313,13 +318,13 @@ test('계정을 등록하고 쿼터 정책을 저장한 뒤 예약의 실행 계
 test.describe('저장된 사용량', () => {
 test.use({ accountState: async ({}, use: (state: unknown) => Promise<void>) => { await use({ version: 1, accounts: [], observations: { 'default-codex': { checkedAt: new Date().toISOString(), quotaCheckedAt: new Date().toISOString(), loggedIn: true, email: 'qa@example.test', plan: 'pro', windows: [{ id: 'week', label: '7일', usedPercent: 95, resetsAt: new Date(Date.now() + 3600_000).toISOString() }] } } }) } })
 test('잔여 쿼터와 초기화 시각을 표시하고 정책 변경을 즉시 반영한다', async ({ orbit }) => {
-  await openTab(orbit, '계정·쿼터')
+  await openAccounts(orbit)
   const card = orbit.page.getByRole('article', { name: 'Codex · 기본 계정', exact: true })
   await expect(card).toContainText('잔여 5%'); await expect(card).toContainText('초기화:')
   await card.getByRole('button', { name: '계정 설정', exact: true }).click()
   await orbit.page.getByLabel('이 잔여량 이하이면 새 실행 보류 (%)').fill('10')
   await orbit.page.getByRole('button', { name: '계정 저장', exact: true }).click()
   await expect(card).toContainText('잔여 사용량이 설정한 10% 이하')
-  await orbit.page.reload(); await openTab(orbit, '계정·쿼터'); await expect(card).toContainText('잔여 5%')
+  await orbit.page.reload(); await openAccounts(orbit); await expect(card).toContainText('잔여 5%')
 })
 })

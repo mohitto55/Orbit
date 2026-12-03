@@ -201,7 +201,7 @@ function Application() {
         <PageView visible={page === 'graph'}><GraphPage {...props} /></PageView>
         <PageView visible={page === 'settings'}><Settings {...props} onSaved={() => api.currentProject().then(setProject)} /></PageView>
         <PageView visible={page === 'accounts'}><div className="page"><h2>계정·사용량</h2><AgentAccounts onTerminal={(id) => go('terminal', id)} onSelect={selectAccount} changing={changingAccount || !!accountChange} /></div></PageView>
-        <PageView visible={page === 'automation'}><Automation {...props} focus={page === 'automation' ? focus : undefined} onSelectAccount={selectAccount} changingAccount={changingAccount || !!accountChange} /></PageView>
+        <PageView visible={page === 'automation'}><Automation {...props} focus={page === 'automation' ? focus : undefined} /></PageView>
         <Terminals visible={page === 'terminal'} focus={page === 'terminal' ? focus : undefined} onGraphs={() => go('automation', 'graphs')} />
         </AutomationProvider>
       </main>

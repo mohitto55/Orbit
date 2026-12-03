@@ -8,11 +8,9 @@ import type { TerminalInfo } from '../types'
 import { Empty, errorToast } from '../ui'
 import PipelineEditor from './Pipelines'
 import { Schedules } from '../Schedules'
-import { AgentAccounts } from '../AgentAccounts'
-import type { SelectAccount } from '../AccountStatus'
 
-export default function Automation({ focus, go, onSelectAccount, changingAccount }: PageProps & { onSelectAccount: SelectAccount; changingAccount: boolean }) {
-  const [view, setView] = useState<'runs' | 'graphs' | 'schedules' | 'accounts'>('runs'), [opened, setOpened] = useState(false)
+export default function Automation({ focus, go }: PageProps) {
+  const [view, setView] = useState<'runs' | 'graphs' | 'schedules'>('runs'), [opened, setOpened] = useState(false)
   const [filter, setFilter] = useState<RunFilter>({}), [rows, setRows] = useState<PipelineRunSummary[]>([]), [total, setTotal] = useState(0)
   const [counts, setCounts] = useState({ running: 0, waiting: 0, done: 0, failed: 0, stopped: 0 })
   const [tabs, setTabs] = useState<TerminalInfo[]>([]), [revision, setRevision] = useState(0), [loading, setLoading] = useState(false)
@@ -20,7 +18,6 @@ export default function Automation({ focus, go, onSelectAccount, changingAccount
   const automation = useAutomation()
   useEffect(() => {
     if (focus === 'schedules') { setView('schedules'); return }
-    if (focus === 'accounts') { setView('accounts'); return }
     if (focus?.startsWith('graphs')) { setView('graphs'); setOpened(true); return }
     if (!focus) return
     setView('runs')
@@ -65,9 +62,8 @@ export default function Automation({ focus, go, onSelectAccount, changingAccount
     } catch (error) { errorToast(error) } finally { setActing(false) }
   }
   return <div className="page automation-page">
-    <div className="row between"><h2>자동화</h2><div className="seg"><button className={view === 'runs' ? 'on' : ''} onClick={() => setView('runs')}>실행</button><button className={view === 'graphs' ? 'on' : ''} onClick={() => { setView('graphs'); setOpened(true) }}>그래프</button><button className={view === 'schedules' ? 'on' : ''} onClick={() => setView('schedules')}>예약</button><button className={view === 'accounts' ? 'on' : ''} onClick={() => setView('accounts')}>계정·쿼터</button></div></div>
+    <div className="row between"><h2>자동화</h2><div className="seg"><button className={view === 'runs' ? 'on' : ''} onClick={() => setView('runs')}>실행</button><button className={view === 'graphs' ? 'on' : ''} onClick={() => { setView('graphs'); setOpened(true) }}>그래프</button><button className={view === 'schedules' ? 'on' : ''} onClick={() => setView('schedules')}>예약</button></div></div>
     {view === 'schedules' && <Schedules />}
-    {view === 'accounts' && <AgentAccounts onTerminal={(id) => go('terminal', id)} onSelect={onSelectAccount} changing={changingAccount} />}
     {opened && <div className="automation-editor" hidden={view !== 'graphs'}><PipelineEditor tabs={tabs} onShowTerminal={(id) => go('terminal', id)} /></div>}
     <div hidden={view !== 'runs'}>
       <div className="row between"><div className="row"><select aria-label="실행 상태 필터" value={filter.status ?? ''} onChange={(e) => setFilter({ ...filter, status: e.target.value as RunFilter['status'] || undefined, offset: 0 })}><option value="">모든 상태</option><option value="waiting">대기</option>{Object.entries(RUN_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select>
