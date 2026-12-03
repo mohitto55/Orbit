@@ -2,8 +2,11 @@
 name: Orbit
 driftIntervalDays: 7
 reminderTime: '09:00'
-testCommand: npx vitest run --reporter=default --reporter=junit --outputFile.junit=test-results/junit.xml
+testCommand: >-
+  npx vitest run --reporter=default --reporter=junit
+  --outputFile.junit=test-results/junit.xml
 junitPath: test-results/junit.xml
+codexCommand: codex --yolo
 ---
 
 # Orbit
