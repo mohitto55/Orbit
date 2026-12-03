@@ -69,7 +69,7 @@ it('quit waits for account probe disposal even when project cleanup fails', asyn
 
   it('[PL-F04-AC5] 하나의 PTY 종료가 실패해도 나머지 터미널을 모두 종료한다', async () => {
   const kill = vi.fn().mockImplementationOnce(() => { throw new Error('already exited') }), report = vi.fn()
-  const spawn = (): IPty => { let exit: ((event: { exitCode: number }) => void) | undefined; return { pid: 1, process: 'shell', cols: 80, rows: 24, handleFlowControl: false, onData: () => ({ dispose() {} }), onExit: (listener) => { exit = listener; return { dispose() {} } }, write() {}, resize() {}, clear() {}, pause() {}, resume() {}, kill() { kill(); queueMicrotask(() => exit?.({ exitCode: 0 })) } } }
+  const spawn = (): IPty => { let exit: ((event: { exitCode: number }) => void) | undefined; return { pid: 1, process: 'shell', cols: 80, rows: 24, handleFlowControl: false, onData: () => ({ dispose() {} }), onExit: (listener) => { exit = listener; return { dispose() {} } }, write() {}, resize() {}, clear() {}, pause() {}, resume() {}, kill() { try { kill() } finally { queueMicrotask(() => exit?.({ exitCode: 0 })) } } } }
   const manager = new TerminalManager(spawn, { onData() {}, onExit() {}, onError: report })
   manager.create('shell', '.'); manager.create('shell', '.'); manager.create('shell', '.')
   await expect(manager.killAll()).rejects.toThrow()

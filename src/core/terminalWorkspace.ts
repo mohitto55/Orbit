@@ -61,6 +61,25 @@ export interface ActiveAccountSource {
 
 export type TerminalOrderPosition = 'before' | 'after'
 
+/** Keep the useful cause across Electron IPC without exposing state JSON or paths. */
+function closeFailure(error: unknown): string {
+  if (error instanceof AggregateError) return error.errors.map(closeFailure).join(', ')
+  if (error instanceof SyntaxError) return '터미널 상태 JSON 구문 오류'
+  if (!(error instanceof Error)) return '알 수 없는 종료 오류'
+  const failure = error as NodeJS.ErrnoException & { cmd?: string }
+  const code = typeof failure.code === 'number' && Number.isSafeInteger(failure.code) ? String(failure.code)
+    : typeof failure.code === 'string' && /^[A-Z][A-Z0-9_]{0,19}$/.test(failure.code) ? failure.code : 'unknown'
+  if (failure.cmd?.startsWith('taskkill ')) return `taskkill 오류 코드 ${code}`
+  if (failure.code !== undefined) return `파일 시스템 오류 코드 ${code}`
+  if (error.message.startsWith('터미널 종료 시간이 초과됐습니다:')) return 'PTY 종료 시간 초과'
+  if (error.message.startsWith('Orbit MCP 도우미 종료 시간 초과:')) return 'MCP 도우미 종료 시간 초과'
+  return '알 수 없는 네이티브 종료 오류'
+}
+
+function closeError(failures: unknown[], details = failures.map(closeFailure)): AggregateError {
+  return new AggregateError(failures, `터미널 종료 정리 실패: ${details.join('; ').slice(0, 400)}`)
+}
+
 function reorder<T extends { id: string }>(items: T[], id: string, targetId: string, position: TerminalOrderPosition): T[] {
   if (position !== 'before' && position !== 'after') throw new Error('이동 위치가 올바르지 않습니다')
   const item = items.find((entry) => entry.id === id)
@@ -861,10 +880,12 @@ export class TerminalWorkspace {
     if (!/^term-[a-f0-9-]{36}$/.test(id)) throw new Error('터미널 ID가 올바르지 않습니다')
     if (this.stopped) return this.suspendPromise ?? Promise.resolve()
     let generation: string | undefined
-    let freezeError: unknown
+    const failures: unknown[] = []
+    const details: string[] = []
+    const failed = (stage: string, error: unknown) => { failures.push(error); details.push(`${stage}: ${closeFailure(error)}`) }
     if (this.tabs.has(id) || includeTentative) {
       try { generation = freezeTerminalIntegration(this.integrationDir(id)) }
-      catch (error) { freezeError = error }
+      catch (error) { failed('상태 동결', error) }
     }
     this.clearMcpPhysicalPending(id)
     this.codexFiles.delete(id)
@@ -876,11 +897,11 @@ export class TerminalWorkspace {
     this.commands.delete(id)
     const closing = this.manager.kill(id)
     this.reconcileActive()
-    let saveError: unknown
-    try { this.save() } catch (error) { saveError = error }
+    try { this.save() } catch (error) { failed('탭 저장', error) }
     await this.trackTeardown(Promise.allSettled([closing, awaitTerminalHelpers(this.integrationDir(id), generation)]).then((results) => {
-      const failures = [freezeError, saveError, ...results.filter((result): result is PromiseRejectedResult => result.status === 'rejected').map(result => result.reason)].filter(Boolean)
-      if (failures.length) throw new AggregateError(failures, '터미널 종료 정리 실패')
+      if (results[0].status === 'rejected') failed('PTY 종료', results[0].reason)
+      if (results[1].status === 'rejected') failed('MCP 도우미 종료', results[1].reason)
+      if (failures.length) throw closeError(failures, details)
     }))
   }
   suspend(persist = true): Promise<void> {
@@ -920,7 +941,7 @@ export class TerminalWorkspace {
     }
     const results = await Promise.allSettled([this.manager.killAll(), ...helpers, ...this.teardowns])
     failures.push(...this.teardownFailures, ...results.filter((result): result is PromiseRejectedResult => result.status === 'rejected').map(result => result.reason))
-    if (failures.length) throw new AggregateError(failures, '터미널 종료 정리 실패')
+    if (failures.length) throw closeError(failures)
   }
   private save(): void {
     // 복원 중 탭마다 전체 출력 파일을 다시 쓰지 않는다. 중단돼도 원본은 보존한다.

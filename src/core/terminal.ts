@@ -298,13 +298,19 @@ export class TerminalManager {
         })
       })
       : Promise.resolve()
-    try { t.pty.kill() } catch (error) { void tree.catch(() => {}); return Promise.reject(error) }
+    const errors: unknown[] = []
+    try { t.pty.kill() } catch (error) { errors.push(error) }
     const work = (async () => {
-      await tree
+      try { await tree } catch (error) { errors.push(error) }
       let timer: NodeJS.Timeout | undefined
+      // A failed tree command must not release the close barrier while the PTY
+      // (and its owned shell) is still alive. Keep both failure reasons.
       try {
         await Promise.race([t.exited, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`터미널 종료 시간이 초과됐습니다: ${id}`)), 5000) })])
-      } finally { clearTimeout(timer) }
+      } catch (error) { errors.push(error) }
+      finally { clearTimeout(timer) }
+      if (errors.length === 1) throw errors[0]
+      if (errors.length) throw new AggregateError(errors, `터미널 종료 실패: ${id}`)
     })().finally(() => this.closing.delete(id))
     this.closing.set(id, work)
     void work.catch(() => {})
@@ -312,13 +318,16 @@ export class TerminalManager {
   }
 
   async killAll(): Promise<void> {
-    const errors: string[] = []
+    const errors: unknown[] = []
     const ids = [...this.terms.keys()]
     const pending = [...this.closing.values()]
     await Promise.all([...pending, ...ids.map((id) => this.kill(id))].map(async (work) => {
-      try { await work } catch (error) { errors.push(String(error)) }
+      try { await work } catch (error) { errors.push(error) }
     }))
-    if (errors.length) { this.events.onError?.(`터미널 종료 실패: ${errors.join('\n')}`); throw new Error(errors.join('\n')) }
+    if (errors.length) {
+      this.events.onError?.(`터미널 종료 실패: ${errors.length}건`)
+      throw new AggregateError(errors, '터미널 종료 실패')
+    }
   }
 
   list(): TerminalInfo[] {

@@ -78,6 +78,7 @@ it('suspend retains a concurrent tab-close failure after the tab leaves the layo
     const shutdown = f.workspace.suspend()
     const closeFailure = expect(closing).rejects.toMatchObject({ errors: [expect.objectContaining({ message: 'owned PTY termination failed' })] })
     const shutdownFailure = expect(shutdown).rejects.toThrow('터미널 종료 정리 실패')
+    f.ptys[0].exit() // Deliver the failed PTY's actual exit; the close barrier must wait for it.
     await Promise.all([closeFailure, shutdownFailure])
     expect(f.workspace.state().tabs).toHaveLength(0)
   } finally { await f.dispose() }
