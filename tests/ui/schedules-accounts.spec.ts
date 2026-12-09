@@ -4,6 +4,7 @@ import { readSettings, saveSettings } from '../../src/core/workspace'
 import { localDateTime } from '../../src/core/automationSchedule'
 import path from 'node:path'
 import { promises as fs } from 'node:fs'
+import type { Page } from '@playwright/test'
 
 async function openTab(orbit: Orbit, name: string) {
   await orbit.page.locator('nav').getByRole('button', { name: '자동화', exact: true }).click()
@@ -12,7 +13,17 @@ async function openTab(orbit: Orbit, name: string) {
   await tabs.getByRole('button', { name, exact: true }).click()
 }
 async function openAccounts(orbit: Orbit) {
-  await orbit.page.locator('nav').getByRole('button', { name: '계정·사용량', exact: true }).click()
+  await orbit.page.getByRole('button', { name: '계정 사용량 상세' }).click()
+  await orbit.page.getByRole('button', { name: '계정 관리 및 사용량 세부 정보' }).click()
+}
+async function accountSelect(page: Page, provider: 'Codex' | 'Claude Code') {
+  const select = page.getByLabel(`${provider} 현재 계정`, { exact: true })
+  if (!await select.isVisible()) {
+    await page.getByRole('button', { name: '계정 사용량 상세' }).click()
+    const summary = page.getByRole('button', { name: `${provider} 계정 상세` })
+    if (await summary.getAttribute('aria-expanded') !== 'true') await summary.click()
+  }
+  return select
 }
 async function graph(orbit: Orbit) {
   return savePipeline(orbit.ctx, { title: '예약 검증 그래프', nodes: [
@@ -167,7 +178,7 @@ test('기본 계정 변경에서 취소·기존 세션 유지·새 세션 시작
   expect(sessions).toHaveLength(1)
   await fs.writeFile(path.join(sessions[0], 'agent.working'), 'working\n')
   await expect.poll(async () => (await orbit.page.evaluate(() => window.orbit.invoke('termPeekAccountSource', 'codex', 'account-b')) as { id: string } | null)?.id).toBe(source.id)
-  const selected = orbit.page.getByLabel('Codex 현재 계정', { exact: true })
+  const selected = await accountSelect(orbit.page, 'Codex')
   await selected.selectOption('account-b')
   const dialog = orbit.page.locator('.modal').filter({ has: orbit.page.getByRole('heading', { name: '계정 변경' }) })
   await expect(dialog).toContainText('현재 “Codex” 대화는 계정 A 계정으로 계속 실행됩니다')
@@ -178,19 +189,19 @@ test('기본 계정 변경에서 취소·기존 세션 유지·새 세션 시작
   await orbit.page.screenshot({ path: screenshot })
   await testInfo.attach('busy account choice', { path: screenshot, contentType: 'image/png' })
   await dialog.getByRole('button', { name: '취소' }).click()
-  await expect(selected).toHaveValue('account-a')
+  await expect(await accountSelect(orbit.page, 'Codex')).toHaveValue('account-a')
   expect((await orbit.page.evaluate(() => window.orbit.invoke('termState')) as { tabs: { id: string }[] }).tabs).toHaveLength(1)
 
-  await selected.selectOption('account-b')
+  await (await accountSelect(orbit.page, 'Codex')).selectOption('account-b')
   await dialog.getByRole('button', { name: '기존 세션 유지' }).click()
-  await expect(selected).toHaveValue('account-b')
+  await expect(await accountSelect(orbit.page, 'Codex')).toHaveValue('account-b')
   const kept = await orbit.page.evaluate(() => window.orbit.invoke('termState')) as { active: string; tabs: { id: string; pid: number; accountId?: string; sessionId?: string; activity?: string }[] }
   expect(kept.active).toBe(source.id)
   expect(kept.tabs).toHaveLength(1)
   expect(kept.tabs[0]).toMatchObject({ id: source.id, pid: source.pid, accountId: 'account-a', sessionId: source.sessionId, activity: 'working' })
   await runningCli(path.join(orbit.directory, 'account-a'))
 
-  await orbit.page.locator('nav').getByRole('button', { name: '계정·사용량', exact: true }).click()
+  await openAccounts(orbit)
   await orbit.page.getByRole('article', { name: 'Codex 기본 계정' }).getByRole('button', { name: '이 계정으로 전환' }).click()
   await expect(dialog).toContainText('계정 A 계정으로 계속 실행됩니다')
   await dialog.getByRole('button', { name: '새 계정으로 새 세션 시작' }).click()
@@ -215,19 +226,19 @@ test('쉬는 세션의 계정 선택 중 다른 창에서 기본 계정을 바�
   const source = await orbit.page.evaluate(() => window.orbit.invoke('termCreate', 'codex', undefined, undefined, 'account-a')) as { id: string; pid: number; sessionId?: string }
   await waitForCli(path.join(orbit.directory, 'account-a'))
   await expect.poll(async () => (await orbit.page.evaluate(() => window.orbit.invoke('termState')) as { tabs: { id: string; activity?: string }[] }).tabs.find((tab) => tab.id === source.id)?.activity).toBe('idle')
-  const selected = orbit.page.getByLabel('Codex 현재 계정', { exact: true })
+  const selected = await accountSelect(orbit.page, 'Codex')
   await selected.selectOption('default-codex')
   const dialog = orbit.page.locator('.modal').filter({ has: orbit.page.getByRole('heading', { name: '계정 변경' }) })
   await expect(dialog.getByRole('button', { name: '새 계정으로 새 세션 시작' })).toBeEnabled()
   await orbit.page.evaluate(() => window.orbit.invoke('selectAgentAccount', 'codex', 'account-b'))
   await dialog.getByRole('button', { name: '기존 세션 유지' }).click()
   await expect(dialog.getByRole('alert')).toContainText('다른 창에서 실행 계정이 변경되었습니다')
-  await expect(selected).toHaveValue('account-b')
   expect((await orbit.page.evaluate(() => window.orbit.invoke('termState')) as { tabs: { id: string }[] }).tabs.map((tab) => tab.id)).toEqual([source.id])
   await dialog.getByRole('button', { name: '취소' }).click()
+  await expect(await accountSelect(orbit.page, 'Codex')).toHaveValue('account-b')
   await orbit.page.evaluate(() => window.orbit.invoke('selectAgentAccount', 'codex', 'account-a'))
-  await expect(selected).toHaveValue('account-a')
-  await selected.selectOption('default-codex')
+  await expect(await accountSelect(orbit.page, 'Codex')).toHaveValue('account-a')
+  await (await accountSelect(orbit.page, 'Codex')).selectOption('default-codex')
   await dialog.getByRole('button', { name: '새 계정으로 새 세션 시작' }).click()
   await waitForCli(path.join(orbit.isolatedHome, '.codex'))
   const result = await orbit.page.evaluate(() => window.orbit.invoke('termState')) as { active: string; tabs: { id: string; accountId?: string; pid: number; sessionId?: string }[] }
@@ -235,7 +246,7 @@ test('쉬는 세션의 계정 선택 중 다른 창에서 기본 계정을 바�
   expect(result.tabs.find((tab) => tab.id === source.id)).toMatchObject({ accountId: 'account-a', pid: source.pid, sessionId: source.sessionId })
   expect(result.tabs.find((tab) => tab.id === result.active)?.accountId).toBe('default-codex')
   await runningCli(path.join(orbit.directory, 'account-a'))
-  await expect(selected).toHaveValue('default-codex')
+  await expect(await accountSelect(orbit.page, 'Codex')).toHaveValue('default-codex')
   for (const tab of result.tabs) await orbit.page.evaluate((id) => window.orbit.invoke('termKill', id), tab.id)
 })
 
@@ -257,13 +268,13 @@ test('같은 프로젝트의 두 창은 활성 탭을 공유해 보이는 세션
   await expect(orbit.page.getByRole('tab', { name: /Codex$/ })).toHaveAttribute('aria-selected', 'true')
   await second.evaluate((id) => window.orbit.invoke('termActivate', id), b.id)
   await expect(orbit.page.getByRole('tab', { name: /계정 B$/ })).toHaveAttribute('aria-selected', 'true')
-  await orbit.page.getByLabel('Codex 현재 계정', { exact: true }).selectOption('default-codex')
+  await (await accountSelect(orbit.page, 'Codex')).selectOption('default-codex')
   const dialog = orbit.page.locator('.modal').filter({ has: orbit.page.getByRole('heading', { name: '계정 변경' }) })
   await expect(dialog).toContainText('“계정 B” 대화는 계정 B 계정으로 계속 실행됩니다')
   await dialog.getByRole('button', { name: '취소' }).click()
   await orbit.page.evaluate((id) => window.orbit.invoke('termActivate', id), a.id)
   await expect(second.getByRole('tab', { name: /Codex$/ })).toHaveAttribute('aria-selected', 'true')
-  await second.getByLabel('Codex 현재 계정', { exact: true }).selectOption('default-codex')
+  await (await accountSelect(second, 'Codex')).selectOption('default-codex')
   await expect(second.locator('.modal').filter({ has: second.getByRole('heading', { name: '계정 변경' }) })).toContainText('“Codex” 대화는 계정 A 계정으로 계속 실행됩니다')
   await second.locator('.modal').getByRole('button', { name: '취소' }).click()
   for (const id of [a.id, b.id]) await orbit.page.evaluate((tabId) => window.orbit.invoke('termKill', tabId), id)

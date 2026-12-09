@@ -34,7 +34,6 @@ const NAV: { id: Page; label: string; group?: string; badge?: (d: DashboardData)
   { id: 'graph', label: '관계도' },
   { id: 'automation', label: '자동화', group: '도구' },
   { id: 'terminal', label: '터미널' },
-  { id: 'accounts', label: '계정·사용량' },
   { id: 'settings', label: '설정' }
 ]
 
@@ -54,7 +53,7 @@ function Application() {
   const [project, setProject] = useState<Project | null>(null)
   const [page, setPage] = useState<Page>(() => {
     const saved = localStorage.getItem('orbit:last-page')
-    return NAV.find((item) => item.id === saved)?.id ?? 'dashboard'
+    return saved === 'accounts' ? 'accounts' : NAV.find((item) => item.id === saved)?.id ?? 'dashboard'
   })
   const [focus, setFocus] = useState<string | undefined>()
   const [refreshKey, setRefreshKey] = useState(0)
@@ -150,6 +149,7 @@ function Application() {
 
   return (
     <div className="app">
+      <div className="app-body">
       <aside className="side">
         <div className="brand">
           <span className="brand-name">
@@ -172,7 +172,6 @@ function Application() {
           })}
         </nav>
         <div className="side-foot">
-          <AccountStatus onManage={() => go('accounts')} onSelect={selectAccount} changing={changingAccount || !!accountChange} />
           <UpdateButton />
           <button className="ghost" onClick={() => setCapture(true)} title="Ctrl+Shift+Space">
             + 할 일 추가
@@ -205,6 +204,10 @@ function Application() {
         <Terminals visible={page === 'terminal'} focus={page === 'terminal' ? focus : undefined} onGraphs={() => go('automation', 'graphs')} />
         </AutomationProvider>
       </main>
+      </div>
+      <footer className="app-status-bar">
+        <AccountStatus onManage={() => go('accounts')} onSelect={selectAccount} changing={changingAccount || !!accountChange} />
+      </footer>
       {capture && <QuickCapture onClose={() => setCapture(false)} onSaved={() => setRefreshKey((k) => k + 1)} />}
       {accountChange && (() => {
         const target = accountsLoading ? accountChange.target : accounts.find((row) => row.provider === accountChange.request.provider && row.id === accountChange.request.targetId)
