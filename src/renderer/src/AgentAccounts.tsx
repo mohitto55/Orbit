@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import { useAccounts, type SelectAccount } from './AccountStatus'
+import { canonicalWindows, longReset, ProviderIcon, unknownUsage, UsageBar, useAccounts, visibleQuotaWindows, type SelectAccount } from './AccountStatus'
 import { api } from './api'
 import { RunDrawer } from './Automation'
-import { AGENT_LABELS, AGENT_PROVIDERS, accountBlock, freshQuotaWindows, type AccountView, type AgentAccountInput, type AgentProvider } from '../../core/agentAccounts'
+import { AGENT_LABELS, AGENT_PROVIDERS, accountBlock, type AccountView, type AgentAccountInput, type AgentProvider } from '../../core/agentAccounts'
 import { Empty, errorToast, toast } from './ui'
 
 function AccountEditor({ account, onClose }: { account?: AccountView; onClose: () => void }) {
@@ -43,30 +43,41 @@ export function AgentAccounts({ onTerminal, onSelect, changing }: { onTerminal: 
       else await api.removeAgentAccount(row.id)
     } catch (e) { errorToast(e) } finally { setBusy(undefined) }
   }
-  return <section className="account-list" aria-label="계정과 쿼터">
-    <div className="row between"><p className="small muted">이 컴퓨터의 계정 설정입니다. 그래프와 예약에서 사용할 계정을 각각 선택할 수 있습니다.</p><button className="primary" onClick={() => setEditing('new')}>계정 등록</button></div>
-    <p className="small muted">Claude·Codex 사용량을 1분마다 자동으로 조회합니다. 선택은 새 터미널·새 작업에 적용됩니다. 기존 대화와 계정을 지정해 저장한 예약은 기존 계정을 유지합니다. 로그인 / 터미널 열기는 사용량이 부족하거나 사용 중지한 계정에도 사용할 수 있습니다.</p>
+  return <section className="account-list" aria-label="계정과 사용량">
+    <div className="account-page-head"><button className="primary" onClick={() => setEditing('new')}>계정 등록</button></div>
     {error && <p role="alert">{error}</p>}
-    {loading ? <Empty>계정을 불러오는 중…</Empty> : <div className="schedule-cards">{rows.map((row) => {
-      const observation = row.observation, block = accountBlock(row, observation)
-      const currentWindows = new Set(freshQuotaWindows(observation).map((window) => window.id))
-      return <article className="schedule-card account-card" key={row.id} aria-label={row.label}>
-        <div className="row between"><h3>{row.label}</h3><span className="small muted">{AGENT_LABELS[row.provider]}{row.selected ? ' (현재 선택)' : ''}</span></div>
-        <p>{observation?.email ?? (observation?.loggedIn === true ? '로그인됨' : observation?.loggedIn === false ? '로그인 필요' : '로그인 상태 미확인')}{observation?.plan ? ` (${observation.plan})` : ''}</p>
-        <p className="small muted account-path">{row.configDir}</p>
-        {observation?.windows.length ? observation.windows.map((window) => {
-          const current = currentWindows.has(window.id)
-          const remaining = Math.max(0, 100 - window.usedPercent)
-          return <div className="account-quota" key={window.id}><div className="row between"><span>{window.label}</span><b>{current ? `잔여 ${remaining.toFixed(0)}%` : '현재 잔여량 미확인'}</b></div>{current && <progress aria-label={`${row.label} ${window.label} 잔여량`} value={remaining} max={100} className={remaining <= row.minimumRemainingPercent ? 'quota-low' : ''} />}<div className="small muted">{window.resetsAt ? `초기화: ${new Date(window.resetsAt).toLocaleString()}` : '초기화 시각 미제공'}{!current ? ` (마지막 확인 당시 ${remaining.toFixed(0)}%)` : ''}</div></div>
-        }) : <p className="small muted">사용량 미확인</p>}
-        {!!observation?.windows.length && !currentWindows.size && <p className="small muted">현재 사용량을 확인해야 합니다. 마지막 확인 당시 수치는 참고용입니다</p>}
-        {observation?.message && <p className="small muted">{observation.message}</p>}
-        {observation?.retryAt && <p className="small muted">다시 확인: {new Date(observation.retryAt).toLocaleString()}</p>}
-        {block && <p className="small run-status waiting">{block.message}</p>}
-        <p className="small muted">계정 확인: {observation ? new Date(observation.checkedAt).toLocaleString() : '아직 조회하지 않음'}{observation?.quotaCheckedAt ? `, 사용량 확인: ${new Date(observation.quotaCheckedAt).toLocaleString()}` : ''}</p>
-        <div className="row"><button disabled={!!busy || changing || !row.enabled || row.selected} onClick={() => void onSelect(row.provider, row.id).catch(errorToast)}>{row.selected ? '현재 선택' : '이 계정으로 전환'}</button><button disabled={!!busy} onClick={() => void act(row, 'refresh')}>{busy === row.id ? '처리 중…' : '새로고침'}</button><button onClick={() => setEditing(row)}>계정 설정</button><button disabled={!!busy} onClick={() => void act(row, 'open')}>로그인 / 터미널 열기</button>{!row.builtin && <button className="ghost danger" disabled={!!busy || row.selected} onClick={() => void act(row, 'remove')}>등록 해제</button>}</div>
-      </article>
-    })}</div>}
+    {loading ? <Empty>계정을 불러오는 중…</Empty> : <div className="account-provider-grid">{AGENT_PROVIDERS.map((provider) => <section className="account-provider-panel" key={provider} aria-label={`${AGENT_LABELS[provider]} 계정`}>
+      <header className="account-provider-heading"><span className="usage-icon-badge"><ProviderIcon provider={provider} /></span><h3>{AGENT_LABELS[provider]}</h3><span className="account-usage-caption">사용률</span></header>
+      {rows.filter((row) => row.provider === provider).map((row) => {
+        const observation = row.observation, block = accountBlock(row, observation)
+        const windows = visibleQuotaWindows(row), common = canonicalWindows(provider, windows)
+        const commonIds = new Set(common.map((window) => window.id))
+        const extra = windows.filter((window) => !commonIds.has(window.id))
+        const login = observation?.loggedIn === false ? '로그인 필요' : observation?.loggedIn === true ? '로그인됨' : '로그인 상태 미확인'
+        return <article className="account-row" key={row.id} aria-label={row.label}>
+          <div className="account-row-title"><div className="account-row-name"><h4>{row.label}</h4>{row.selected && <span className="account-selected">현재 선택</span>}</div><span className="account-login-state">{login}</span></div>
+          {observation?.email && <p className="account-identity"><span className="account-identity-email" title={observation.email}>{observation.email}</span>{observation.plan && <span className="usage-plan">{observation.plan}</span>}</p>}
+          {!!common.length ? <div className="account-usage-list">{common.map((window) => <div className="account-usage-line" key={window.id}>
+            <span className="account-window-label" title={window.label}>{window.label}</span>
+            <UsageBar usedPercent={window.usedPercent} label={`${row.label} ${window.label} 사용률`} />
+            <strong>{window.usedPercent.toFixed(0)}%</strong>
+            <span className="account-window-reset">{longReset(window.resetsAt) ?? '초기화 시각 미확인'}</span>
+          </div>)}</div> : row.enabled && observation?.loggedIn !== false && <p className="account-usage-empty">{windows.length ? '추가 사용량 구간은 아래에서 확인하세요' : unknownUsage(provider, row, loading)}</p>}
+          {block && <p className="account-block" role="status">{block.message.replace(`${row.label}: `, '')}</p>}
+          <div className="account-row-actions">
+            {!row.selected && <button disabled={!!busy || changing || !row.enabled} onClick={() => void onSelect(row.provider, row.id).catch(errorToast)}>이 계정으로 전환</button>}
+            <button disabled={!!busy} onClick={() => void act(row, 'refresh')}>{busy === row.id ? '처리 중…' : '새로고침'}</button>
+            <button onClick={() => setEditing(row)}>계정 설정</button>
+            <button disabled={!!busy} onClick={() => void act(row, 'open')}>로그인 / 터미널 열기</button>
+          </div>
+          <details className="account-more"><summary>추가 정보</summary>
+            <dl>{observation?.message && (!row.enabled || observation.loggedIn === false) && <><dt>확인 오류</dt><dd>{observation.message}</dd></>}<dt>CLI 설정 폴더</dt><dd>{row.configDir}</dd><dt>계정 확인</dt><dd>{observation ? new Date(observation.checkedAt).toLocaleString() : '아직 조회하지 않음'}</dd><dt>사용량 확인</dt><dd>{observation?.quotaCheckedAt ? new Date(observation.quotaCheckedAt).toLocaleString() : '미확인'}</dd>{observation?.retryAt && <><dt>다시 확인</dt><dd>{new Date(observation.retryAt).toLocaleString()}</dd></>}</dl>
+            {extra.map((window) => <div className="account-usage-line" key={window.id}><span className="account-window-label" title={window.label}>{window.label}</span><UsageBar usedPercent={window.usedPercent} label={`${row.label} ${window.label} 사용률`} /><strong>{window.usedPercent.toFixed(0)}%</strong><span className="account-window-reset">{longReset(window.resetsAt) ?? '초기화 시각 미확인'}</span></div>)}
+            {!row.builtin && <button className="ghost danger" disabled={!!busy || row.selected} onClick={() => void act(row, 'remove')}>등록 해제</button>}
+          </details>
+        </article>
+      })}
+    </section>)}</div>}
     {editing && <AccountEditor account={editing === 'new' ? undefined : editing} onClose={() => setEditing(undefined)} />}
   </section>
 }

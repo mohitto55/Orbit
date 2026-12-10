@@ -328,14 +328,15 @@ test('계정을 등록하고 쿼터 정책을 저장한 뒤 예약의 실행 계
 
 test.describe('저장된 사용량', () => {
 test.use({ accountState: async ({}, use: (state: unknown) => Promise<void>) => { await use({ version: 1, accounts: [], observations: { 'default-codex': { checkedAt: new Date().toISOString(), quotaCheckedAt: new Date().toISOString(), loggedIn: true, email: 'qa@example.test', plan: 'pro', windows: [{ id: 'week', label: '7일', usedPercent: 95, resetsAt: new Date(Date.now() + 3600_000).toISOString() }] } } }) } })
-test('잔여 쿼터와 초기화 시각을 표시하고 정책 변경을 즉시 반영한다', async ({ orbit }) => {
+test('사용률과 초기화까지 남은 시간을 표시하고 잔여량 정책을 즉시 반영한다', async ({ orbit }) => {
   await openAccounts(orbit)
   const card = orbit.page.getByRole('article', { name: 'Codex 기본 계정', exact: true })
-  await expect(card).toContainText('잔여 5%'); await expect(card).toContainText('초기화:')
+  await expect(card.getByRole('meter', { name: 'Codex 기본 계정 7일 사용률' })).toHaveAttribute('aria-valuenow', '95')
+  await expect(card).toContainText('초기화')
   await card.getByRole('button', { name: '계정 설정', exact: true }).click()
   await orbit.page.getByLabel('이 잔여량 이하이면 새 실행 보류 (%)').fill('10')
   await orbit.page.getByRole('button', { name: '계정 저장', exact: true }).click()
   await expect(card).toContainText('잔여 사용량이 설정한 10% 이하')
-  await orbit.page.reload(); await openAccounts(orbit); await expect(card).toContainText('잔여 5%')
+  await orbit.page.reload(); await openAccounts(orbit); await expect(card.getByRole('meter', { name: 'Codex 기본 계정 7일 사용률' })).toHaveAttribute('aria-valuenow', '95')
 })
 })
