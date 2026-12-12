@@ -1,0 +1,286 @@
+import { useEffect, useRef, useState } from 'react'
+import { api, on } from '../api'
+import type { PageProps } from '../App'
+import type { Task } from '../types'
+import { Badge, Empty, errorToast, toast, useLoad } from '../ui'
+import { LiveMarkdownEditor } from '../LiveMarkdownEditor'
+import { Markdown } from '../Markdown'
+import { RUN_LABEL, useAutomation } from '../Automation'
+import { taskGraphPort, TASK_ROLE_LABEL, type LinkedDoc } from '../../../core/taskContext'
+import type { RunState } from '../../../core/pipeline'
+
+type Role = keyof typeof TASK_ROLE_LABEL
+type TaskRun = Awaited<ReturnType<typeof api.taskRuns>>[number]
+const ROLES: Role[] = ['review', 'start']
+const isClosed = (t: Task) => t.status === '완료' || t.status === '취소'
+const timeOf = (iso: string) => {
+  const d = new Date(iso), today = new Date()
+  const hm = d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false })
+  return d.toDateString() === today.toDateString() ? hm : `${d.getMonth() + 1}월 ${d.getDate()}일 ${hm}`
+}
+
+/** 할 일 상세: 제목 아래에서 검수/시작을 실행하고 각 응답을 실행 기록에서 읽는다. 연결 문서는 오른쪽에 한 번씩 보여준다. */
+export function TaskDetail({ task, go, onBack, onEdit, onChanged }: { task: Task; go: PageProps['go']; onBack: () => void; onEdit: () => void; onChanged: () => void }) {
+  const automation = useAutomation()
+  const [body, setBody] = useState(task.body)
+  const [saving, setSaving] = useState(false), [attaching, setAttaching] = useState(false)
+  const base = useRef(task.body)
+  useEffect(() => { if (body === base.current) setBody(task.body); base.current = task.body }, [task.body])
+  const dirty = body !== base.current
+
+  const [context, reloadContext] = useLoad(() => api.taskContext(task.id), [task.id, task.links.join('\n')])
+  const [settings, reloadSettings] = useLoad(() => api.getSettings(), [])
+  const [graphs] = useLoad(() => api.listPipelines(), [])
+  const [runs, reloadRuns] = useLoad(() => api.taskRuns(task.id, 10), [task.id])
+  const [choosing, setChoosing] = useState<Role | null>(null)
+  const [starting, setStarting] = useState<Role | null>(null)
+  const [open, setOpen] = useState<string | null>(null)
+
+  // 이 할 일을 입력으로 받은 실행이 바뀌면 기록을 다시 읽는다. 진행 중에는 자주 오므로 묶어서 읽는다.
+  const reload = useRef(reloadRuns); reload.current = reloadRuns
+  useEffect(() => {
+    let timer: number | undefined
+    const off = on('pipeline-state', (state: RunState) => {
+      if (!state.sources?.some((s) => s.kind === 'task' && s.id === task.id) || timer) return
+      timer = window.setTimeout(() => { timer = undefined; reload.current() }, 400)
+    })
+    return () => { off(); window.clearTimeout(timer) }
+  }, [task.id])
+
+  const bound = settings?.taskAutomations ?? {}
+  const usable = (graphs ?? []).filter((g) => { try { taskGraphPort(g); return true } catch { return false } })
+  const graphTitle = (id?: string) => graphs?.find((g) => g.id === id)?.title
+
+  const saveBody = async () => {
+    setSaving(true)
+    try {
+      const saved = await api.updateTask(task.id, { body }, base.current)
+      base.current = saved.body
+      setBody(saved.body)
+      toast('저장했습니다')
+      onChanged()
+    } catch (e) { errorToast(e) }
+    finally { setSaving(false) }
+  }
+
+  const run = async (role: Role) => {
+    if (!bound[role]) { setChoosing(role); return }
+    if (dirty) { toast('본문을 먼저 저장하세요. 저장한 내용으로 실행합니다'); return }
+    setStarting(role)
+    try {
+      const state = await api.runTaskAutomation(task.id, role)
+      setOpen(state.runId)
+      reloadRuns()
+    } catch (e) { errorToast(e) }
+    finally { setStarting(null) }
+  }
+
+  const bind = async (role: Role, pipelineId: string | null) => {
+    try {
+      await api.setTaskAutomation(role, pipelineId)
+      reloadSettings()
+      setChoosing(null)
+      if (pipelineId) toast(`${TASK_ROLE_LABEL[role]} 버튼에 "${graphTitle(pipelineId)}"을(를) 연결했습니다`)
+    } catch (e) { errorToast(e) }
+  }
+
+  const setLinks = async (links: string[], message: string) => {
+    try {
+      await api.updateTask(task.id, { links })
+      toast(message)
+      onChanged()
+      reloadContext()
+    } catch (e) { errorToast(e) }
+  }
+
+  const busy = (role: Role) => runs?.some((r) => r.role === role && r.status === 'running')
+
+  return (
+    <div className="split task-detail">
+      <div className="pane-main">
+        <div className="task-detail-body">
+          <button className="link small task-back" onClick={onBack}>← 할 일 목록</button>
+          <div className="row between task-title-row">
+            <h2>{task.title}</h2>
+            <button className="ghost small" onClick={onEdit}>할 일 수정</button>
+          </div>
+          <div className="row task-meta">
+            <span className="mono small muted">{task.id}</span>
+            <Badge kind={task.status === '완료' ? 'pass' : ''}>{task.status}</Badge>
+            <Badge>{task.type}</Badge>
+            <Badge>{task.horizon}</Badge>
+            <span className="small muted">중요도 {task.priority}</span>
+            {(task.start || task.end) && <span className="small muted">{task.start ?? ''} ~ {task.end ?? ''}</span>}
+          </div>
+
+          <div className="task-actions">
+            {ROLES.map((role) => (
+              <button key={role} className={role === 'review' ? 'primary' : ''} disabled={isClosed(task) || starting !== null || busy(role)} onClick={() => run(role)} title={bound[role] ? `"${graphTitle(bound[role]) ?? '연결한 그래프'}" 실행` : `${TASK_ROLE_LABEL[role]}에 쓸 작업 그래프를 고릅니다`}>
+                {busy(role) ? `${TASK_ROLE_LABEL[role]} 중` : TASK_ROLE_LABEL[role]}
+              </button>
+            ))}
+            <button className="link small" onClick={() => setChoosing(choosing ? null : 'review')}>버튼에 연결할 그래프</button>
+          </div>
+          {isClosed(task) && <div className="small muted">{task.status}한 할 일은 실행할 수 없습니다.</div>}
+
+          {choosing && (
+            <div className="task-binding">
+              <div className="seg small">
+                {ROLES.map((role) => <button key={role} className={choosing === role ? 'on' : ''} onClick={() => setChoosing(role)}>{TASK_ROLE_LABEL[role]}</button>)}
+              </div>
+              <p className="small muted">{TASK_ROLE_LABEL[choosing]} 버튼은 이 할 일을 입력으로 넣어 고른 작업 그래프를 실행합니다. 할 일(Task) 입력이 있는 그래프만 고를 수 있습니다.</p>
+              {usable.length === 0 ? (
+                <Empty>할 일 입력이 있는 작업 그래프가 없습니다. 자동화에서 그래프 입력에 Task 타입을 추가하세요.</Empty>
+              ) : (
+                <div className="row">
+                  <select aria-label={`${TASK_ROLE_LABEL[choosing]}에 연결할 작업 그래프`} value={bound[choosing] ?? ''} onChange={(e) => bind(choosing, e.target.value || null)}>
+                    <option value="">연결하지 않음</option>
+                    {usable.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}
+                  </select>
+                  <button className="ghost small" onClick={() => setChoosing(null)}>닫기</button>
+                </div>
+              )}
+            </div>
+          )}
+
+          <section className="task-section">
+            <div className="row between">
+              <h3>실행 기록</h3>
+              <button className="link small" onClick={() => automation.history({ kind: 'task', id: task.id, title: task.title })}>전체 기록</button>
+            </div>
+            {runs && runs.length === 0 && <Empty>아직 실행하지 않았습니다. 검수나 시작을 누르면 응답이 여기에 쌓입니다.</Empty>}
+            <div className="task-runs">
+              {runs?.map((r) => <RunEntry key={r.runId} run={r} open={open === r.runId} onToggle={(v) => setOpen(v ? r.runId : open === r.runId ? null : open)} onInspect={() => automation.inspect(r.runId)} />)}
+            </div>
+          </section>
+          <section className="task-section">
+            <LiveMarkdownEditor label="세부 내용" value={body} onChange={setBody} documentPath={task.file} onAttachmentBusyChange={setAttaching} onWiki={(target) => openWiki(target, context?.options, go)} />
+            {dirty && <div className="row task-save"><span className="small muted">고친 내용은 저장해야 검수와 시작에 쓰입니다.</span><button disabled={saving || attaching} onClick={saveBody}>저장</button></div>}
+          </section>
+        </div>
+      </div>
+
+      <aside className="pane-side task-docs" aria-label="연결 문서">
+        <div className="row between">
+          <h3>연결 문서</h3>
+        </div>
+        <LinkPicker options={context?.options ?? []} linked={task.links} onAdd={(id) => setLinks([...task.links, id], '연결했습니다')} />
+        {context && context.docs.length === 0 && <p className="small muted">연결한 기능 명세, 도메인, 모델, 설계가 없습니다. 위에서 이름이나 ID로 찾아 연결하세요.</p>}
+        {context?.docs.map((doc, i) => <DocCard key={doc.link} doc={doc} defaultOpen={i === 0} go={go} onUnlink={() => setLinks(task.links.filter((l) => l.trim() !== doc.link), '연결을 해제했습니다')} />)}
+      </aside>
+    </div>
+  )
+}
+
+function openWiki(target: string, options: { id: string; kind: string }[] | undefined, go: PageProps['go']) {
+  const name = target.split('|')[0].trim()
+  void api.listDomains().then((domains) => {
+    const hit = domains.find((d) => d.title === name || d.id === name)
+    if (hit) return go('domains', hit.id)
+    const owner = domains.find((d) => d.model.some((c) => c.name === name))
+    if (owner) return go('domains', `${owner.id}#model`)
+    if (options?.some((o) => o.id === name && o.kind === '기능 명세')) return toast(`${name}은(는) 연결 문서에서 읽을 수 있습니다`)
+    toast(`"${name}"에 해당하는 도메인이나 모델이 없습니다`)
+  }).catch(errorToast)
+}
+
+function RunEntry({ run, open, onToggle, onInspect }: { run: TaskRun; open: boolean; onToggle: (open: boolean) => void; onInspect: () => void }) {
+  const label = run.role ? `${TASK_ROLE_LABEL[run.role]} 응답` : run.title
+  const status = run.waiting && run.status === 'running' ? '대기' : RUN_LABEL[run.status]
+  const kind = run.status === 'done' ? 'pass' : run.status === 'failed' ? 'fail' : run.status === 'running' ? 'review' : ''
+  const first = run.response?.text.split('\n').find((l) => l.trim())?.replace(/^[#>*\-\s]+/, '')
+  const line = run.status === 'running' ? `${run.stage || '준비 중'} (${run.done}/${run.total})` : first ?? run.message ?? '응답이 없습니다'
+  return (
+    <details className="task-run" open={open} onToggle={(e) => { const v = (e.currentTarget as HTMLDetailsElement).open; if (v !== open) onToggle(v) }}>
+      <summary>
+        <span className="row">
+          <strong>{label}</strong>
+          <span className="small muted">{timeOf(run.started)}</span>
+          <Badge kind={kind}>{status}</Badge>
+          {run.role && <span className="small muted">{run.title}</span>}
+        </span>
+        <span className="task-run-line">{line}</span>
+      </summary>
+      <div className="task-run-body">
+        {run.response ? <Markdown source={run.response.text} /> : <p className="small muted">{run.status === 'running' ? '응답을 기다리는 중입니다.' : run.message ?? '이 실행은 응답을 남기지 않았습니다.'}</p>}
+        <button className="link small" onClick={onInspect}>실행 자세히 보기</button>
+      </div>
+    </details>
+  )
+}
+
+function LinkPicker({ options, linked, onAdd }: { options: { id: string; label: string; kind: string }[]; linked: string[]; onAdd: (id: string) => void }) {
+  const [query, setQuery] = useState('')
+  const taken = new Set(linked.map((l) => l.trim()))
+  const q = query.trim().toLowerCase()
+  const matches = q ? options.filter((o) => !taken.has(o.id) && (o.id.toLowerCase().includes(q) || o.label.toLowerCase().includes(q))).slice(0, 8) : []
+  const pick = (id: string) => { onAdd(id); setQuery('') }
+  return (
+    <div className="task-link-picker">
+      <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="자료 연결: 기능, 도메인, 모델, 설계 이름이나 ID" aria-label="연결할 자료 찾기" onKeyDown={(e) => { if (e.key === 'Enter' && matches[0]) pick(matches[0].id) }} />
+      {matches.length > 0 && (
+        <ul className="task-link-options" role="listbox">
+          {matches.map((o) => (
+            <li key={`${o.kind}:${o.id}`}>
+              <button className="ghost" onClick={() => pick(o.id)}>
+                <span className="small muted">{o.kind}</span>
+                <span>{o.label}</span>
+                <span className="mono small muted">{o.id}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {q && matches.length === 0 && <div className="small muted">찾는 자료가 없습니다. 도메인 화면에서 먼저 만드세요.</div>}
+    </div>
+  )
+}
+
+const KIND_LABEL: Record<LinkedDoc['kind'], string> = { feature: '기능 명세', domain: '도메인', model: '모델', design: '설계', missing: '찾을 수 없음' }
+
+function Path({ parts }: { parts: string[] }) {
+  return <p className="task-doc-path">{parts.map((p, i) => <span key={i}>{i > 0 && <span className="sep" aria-hidden>›</span>}{p}</span>)}</p>
+}
+
+function DocCard({ doc, defaultOpen, go, onUnlink }: { doc: LinkedDoc; defaultOpen: boolean; go: PageProps['go']; onUnlink: () => void }) {
+  const name = doc.kind === 'feature' ? doc.name : doc.kind === 'domain' ? doc.path.at(-1) ?? doc.link : doc.kind === 'model' ? doc.name : doc.kind === 'design' ? doc.title : doc.link
+  const kind = doc.kind === 'feature' ? `${KIND_LABEL.feature} ${doc.featureId}` : KIND_LABEL[doc.kind]
+  return (
+    <details className={`task-doc ${doc.kind}`} open={defaultOpen}>
+      <summary><span className="small muted">{kind}</span><span className="task-doc-name">{name}</span></summary>
+      <div className="task-doc-body">
+        {doc.kind === 'feature' && <>
+          <Path parts={doc.path} />
+          {doc.purpose && <p>{doc.purpose}</p>}
+          <h4>수용 기준</h4>
+          {doc.acs.length === 0 ? <p className="small muted">수용 기준이 없습니다.</p> : (
+            <ul className="task-acs">{doc.acs.map((a) => <li key={a.id} className={doc.focusAc === a.id ? 'focus' : ''}><span className="mono small muted">{a.id.replace(`${doc.featureId}-`, '')}</span> {a.text}</li>)}</ul>
+          )}
+          {doc.designs.length > 0 && <><h4>현재 구현</h4><ul className="task-acs">{doc.designs.map((d) => <li key={d.id}>{d.title}</li>)}</ul></>}
+          <div className="row"><button className="link small" onClick={() => go('domains', `${doc.domainId}#spec`)}>명세 열기</button>{doc.designs.length > 0 && <button className="link small" onClick={() => go('domains', `${doc.domainId}#design`)}>설계 열기</button>}</div>
+        </>}
+        {doc.kind === 'domain' && <>
+          <Path parts={doc.path} />
+          {doc.role && <Markdown source={doc.role.split(/\n\s*\n/)[0]} className="small" />}
+          {doc.models.length > 0 && <><h4>모델</h4><p>{doc.models.join(', ')}</p></>}
+          <button className="link small" onClick={() => go('domains', doc.domainId)}>도메인 열기</button>
+        </>}
+        {doc.kind === 'model' && <>
+          <h4>소유 위치</h4>
+          <Path parts={doc.path} />
+          {doc.conceptKind && <p className="small muted">{doc.conceptKind}</p>}
+          {doc.behavior && <p>{doc.behavior}</p>}
+          {doc.code.length > 0 && <p>{doc.code.map((c) => <code key={c}>{c}</code>)}</p>}
+          <button className="link small" onClick={() => go('domains', `${doc.domainId}#model`)}>모델 열기</button>
+        </>}
+        {doc.kind === 'design' && <>
+          {doc.path.length > 0 && <Path parts={doc.path} />}
+          {doc.summary && <p>{doc.summary}</p>}
+          <button className="link small" onClick={() => go('domains', doc.domainId ? `${doc.domainId}#design` : undefined)}>설계 열기</button>
+        </>}
+        {doc.kind === 'missing' && <p className="small muted">"{doc.link}"에 해당하는 기능, 도메인, 모델, 설계가 없습니다. 이름이 바뀌었으면 연결을 해제하고 다시 연결하세요.</p>}
+        <button className="link small task-unlink" onClick={onUnlink}>연결 해제</button>
+      </div>
+    </details>
+  )
+}

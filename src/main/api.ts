@@ -24,6 +24,7 @@ import type { TerminalKind, TerminalSnapshot } from '../core/terminal'
 import { TerminalWorkspace, type TerminalOrderPosition } from '../core/terminalWorkspace'
 import { readSessionTitle } from '../core/sessionTitles'
 import { agentModels } from '../core/agentModels'
+import { resolveTaskLinks, taskGraphPort, taskLinkOptions, finalResponse, TASK_ROLE_LABEL } from '../core/taskContext'
 import * as pl from '../core/pipelineStore'
 import * as sk from '../core/skills'
 import { PipelineRunner, featureText, taskText, newNodeId, isOpenTask, isAgent, type Env, type Pipeline, type PipelineSource, type PipeEdge, type PipeNode } from '../core/pipeline'
@@ -525,6 +526,51 @@ export function createApi(deps: ApiDeps) {
     updateTask: (id: string, patch: Partial<tk.Task>, expectedBody?: string) => tk.updateTask(need(), id, patch, expectedBody),
     deleteTask: (id: string) => tk.deleteTask(need(), id),
     reorderTasks: (ids: string[]) => tk.reorderTasks(need(), ids),
+    /** 할 일 상세의 연결 문서: 링크한 기능 명세와 수용 기준, 도메인, 모델, 설계 */
+    async taskContext(taskId: string) {
+      const c = need()
+      const task = (await tk.listTasks(c)).find((t) => t.id === taskId)
+      if (!task) throw new Error('할 일을 찾을 수 없습니다')
+      const domains = await dm.listDomains(c)
+      const [specs, designs] = await Promise.all([sp.listSpecs(c, domains), ds.listDesigns(c)])
+      return { docs: resolveTaskLinks(task.links, domains, specs, designs), options: taskLinkOptions(domains, specs, designs) }
+    },
+    /** 검수/시작 버튼에 작업 그래프를 정한다. null이면 연결을 푼다. */
+    async setTaskAutomation(role: ws.TaskAutomationRole, pipelineId: string | null) {
+      const c = need()
+      if (role !== 'review' && role !== 'start') throw new Error('알 수 없는 실행 종류입니다')
+      if (pipelineId !== null) taskGraphPort((await pl.listPipelines(c)).find((p) => p.id === pipelineId))
+      const settings = await ws.readSettings(c)
+      const next = { ...settings.taskAutomations }
+      if (pipelineId === null) delete next[role]
+      else next[role] = pipelineId
+      const saved: ws.ProjectSettings = { ...settings, taskAutomations: next }
+      if (!Object.keys(next).length) delete saved.taskAutomations
+      await ws.saveSettings(c, saved)
+      return saved.taskAutomations ?? {}
+    },
+    /** 할 일 하나를 입력으로 검수 또는 시작 그래프를 실행한다. */
+    async runTaskAutomation(taskId: string, role: ws.TaskAutomationRole) {
+      const c = need()
+      const pipelineId = (await ws.readSettings(c)).taskAutomations?.[role]
+      if (!pipelineId) throw new Error(`${TASK_ROLE_LABEL[role]}에 연결한 작업 그래프가 없습니다`)
+      const task = (await tk.listTasks(c)).find((t) => t.id === taskId)
+      if (!task) throw new Error('할 일을 찾을 수 없습니다')
+      if (!isOpenTask(task)) throw new Error('완료하거나 취소한 할 일은 실행할 수 없습니다')
+      const port = taskGraphPort((await pl.listPipelines(c)).find((p) => p.id === pipelineId))
+      return (await runGraphs({ pipelineId, selection: { port, sources: [{ kind: 'task', id: taskId }] } }))[0]
+    },
+    /** 할 일의 실행 기록. 검수/시작 중 어느 버튼으로 돌렸는지와 마지막 응답을 함께 돌려준다. */
+    async taskRuns(taskId: string, limit = 10) {
+      const c = need(), store = history
+      const bound = (await ws.readSettings(c)).taskAutomations ?? {}
+      const page = store?.list({ source: { kind: 'task', id: taskId }, limit: Math.min(Math.max(1, limit), 50) }) ?? { runs: [] }
+      return Promise.all(page.runs.map(async (run) => {
+        const record = pipes.execution(run.runId) ?? await store!.get(run.runId).catch(() => undefined)
+        const role = (Object.keys(bound) as ws.TaskAutomationRole[]).find((r) => bound[r] === run.pipelineId)
+        return { ...run, role, response: record ? finalResponse(record.state) : undefined }
+      }))
+    },
 
     // 되돌리기
     snapshotFiles: (files: string[]) => undo.snapshotFiles(need(), files),

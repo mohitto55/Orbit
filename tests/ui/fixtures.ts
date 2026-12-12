@@ -66,7 +66,7 @@ export async function openTask(orbit: Orbit, source: string): Promise<{ editor: 
   const task = await createTask(orbit.ctx, { title: 'Markdown QA 문서', body: source, type: 'test', horizon: '언젠가' })
   await orbit.page.reload()
   await orbit.page.locator('nav').getByRole('button', { name: '할 일', exact: true }).click()
-  await orbit.page.getByText(task.title, { exact: true }).click()
+  await openTaskEditor(orbit.page, task.title)
   const editor = orbit.page.locator('.modal .live-markdown')
   await expect(editor.locator('.cm-content')).toBeVisible()
   // The title is a real focus target outside CodeMirror, so all blocks render.
@@ -74,8 +74,17 @@ export async function openTask(orbit: Orbit, source: string): Promise<{ editor: 
   return { editor, task }
 }
 
+/** 목록에서 제목을 눌러 상세를 열고, 할 일 수정으로 편집 창을 연다. */
+export async function openTaskEditor(page: Page, title: string) {
+  await page.locator('.todo-title', { hasText: title }).click()
+  await expect(page.locator('.task-detail h2')).toHaveText(title)
+  await page.locator('.task-detail').getByRole('button', { name: '할 일 수정', exact: true }).click()
+}
+
 export async function blurEditor(page: Page) {
-  await page.locator('.live-markdown:visible .cm-content').evaluate((element) => (element as HTMLElement).blur())
+  // 상세 본문 위에 편집 창이 열려 있으면 편집 창의 본문을 고른다.
+  const modal = page.locator('.modal .live-markdown .cm-content')
+  await ((await modal.count()) ? modal : page.locator('.live-markdown:visible .cm-content')).evaluate((element) => (element as HTMLElement).blur())
 }
 
 export async function replaceDocument(page: Page, editor: Locator, source: string) {
@@ -95,7 +104,7 @@ export async function saveTaskAndReopen(orbit: Orbit, task: Task, expected: stri
   await expect(orbit.page.locator('.modal')).toHaveCount(0)
   await expect.poll(async () => (await readMd(task.file)).content.trim()).toBe(expected.trim())
   await orbit.page.reload()
-  await orbit.page.getByText(task.title, { exact: true }).click()
+  await openTaskEditor(orbit.page, task.title)
   const editor = orbit.page.locator('.modal .live-markdown')
   await expect(editor.locator('.cm-content')).toBeVisible()
   await orbit.page.locator('.modal input').first().focus()

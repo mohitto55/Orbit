@@ -8,6 +8,7 @@ import { TaskChecklist } from '../TaskChecklist'
 import { setChecklistChecked, type ChecklistItem } from '../checklistMarkdown'
 import { LiveMarkdownEditor } from '../LiveMarkdownEditor'
 import { RunButton, SourceRuns } from '../Automation'
+import { TaskDetail } from './TaskDetail'
 
 const PRIO_RANK: Record<string, number> = { 높음: 0, 보통: 1, 낮음: 2 }
 const isClosed = (t: Task) => t.status === '완료' || t.status === '취소'
@@ -22,7 +23,7 @@ function byPriority(a: Task, b: Task): number {
   )
 }
 
-export default function Tasks({ refreshKey, reloadBadges, focus }: PageProps) {
+export default function Tasks({ refreshKey, reloadBadges, focus, go }: PageProps) {
   const [inbox, reloadInbox] = useLoad(() => api.listInbox(), [refreshKey])
   const [tasks, reloadTasks] = useLoad(() => api.listTasks(), [refreshKey])
   const [due] = useLoad(() => api.dueTasks(), [refreshKey, tasks])
@@ -36,6 +37,7 @@ export default function Tasks({ refreshKey, reloadBadges, focus }: PageProps) {
   const [completing, setCompleting] = useState<Task | null>(null)
   const [editing, setEditing] = useState<Task | null>(null)
   const [creating, setCreating] = useState<{ inbox?: InboxItem; title?: string } | null>(null)
+  const [detailId, setDetailId] = useState<string | null>(null)
 
   const refresh = () => {
     reloadInbox()
@@ -111,17 +113,9 @@ export default function Tasks({ refreshKey, reloadBadges, focus }: PageProps) {
   const groupOf = (t: Task) => (group === 'horizon' ? t.horizon : group === 'type' ? t.type : t.priority)
   const dueIds = new Set((due ?? []).map((t) => t.id))
 
-  return (
-    <div className="page">
-      <h2>할 일</h2>
-      <div className="row">
-        <input className="grow" value={text} onChange={(e) => setText(e.target.value)} placeholder="할 일 추가: 한 줄 쓰고 Enter (Ctrl+Shift+Space로 어디서나)" onKeyDown={(e) => e.key === 'Enter' && add()} />
-        <button onClick={add}>Inbox에 추가</button>
-        <button className="primary" onClick={() => setCreating({ title: text })}>
-          Task 추가
-        </button>
-      </div>
-
+  const detail = detailId ? tasks?.find((t) => t.id === detailId) : undefined
+  const modals = (
+    <>
       {creating && (
         <TaskEditor
           inbox={creating.inbox}
@@ -151,6 +145,30 @@ export default function Tasks({ refreshKey, reloadBadges, focus }: PageProps) {
       {completing && domains && (
         <CompletePrompt task={completing} domains={domains.map((d) => ({ id: d.id, title: d.title }))} onDone={() => { setCompleting(null); refresh() }} />
       )}
+    </>
+  )
+
+  if (detail) {
+    return (
+      <div className="task-detail-wrap">
+        {modals}
+        <TaskDetail key={detail.id} task={detail} go={go} onBack={() => setDetailId(null)} onEdit={() => setEditing(detail)} onChanged={refresh} />
+      </div>
+    )
+  }
+
+  return (
+    <div className="page">
+      <h2>할 일</h2>
+      <div className="row">
+        <input className="grow" value={text} onChange={(e) => setText(e.target.value)} placeholder="할 일 추가: 한 줄 쓰고 Enter (Ctrl+Shift+Space로 어디서나)" onKeyDown={(e) => e.key === 'Enter' && add()} />
+        <button onClick={add}>Inbox에 추가</button>
+        <button className="primary" onClick={() => setCreating({ title: text })}>
+          Task 추가
+        </button>
+      </div>
+
+      {modals}
 
       <h3>
         Inbox <span className="muted small">유형과 시기를 붙여야 Task가 됩니다</span>
@@ -202,7 +220,7 @@ export default function Tasks({ refreshKey, reloadBadges, focus }: PageProps) {
           </label>
         </div>
       </div>
-      {view === 'timeline' && <Timeline tasks={visible} focus={focus} dueIds={dueIds} onOpen={setEditing} />}
+      {view === 'timeline' && <Timeline tasks={visible} focus={focus} dueIds={dueIds} onOpen={(t) => setDetailId(t.id)} />}
       {view === 'list' &&
         keys.map((k) => {
           const list = visible.filter((t) => groupOf(t) === k)
@@ -221,7 +239,7 @@ export default function Tasks({ refreshKey, reloadBadges, focus }: PageProps) {
                     />
                   </td>}
                   <td>
-                    <button className="link todo-title" onClick={() => setEditing(t)} title="눌러서 수정">
+                    <button className="link todo-title" onClick={() => setDetailId(t.id)} title="상세 열기">
                       {t.title}
                     </button>
                     <div className="small muted">

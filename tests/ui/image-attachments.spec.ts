@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
-import { test, expect, openTask, blurEditor } from './fixtures'
+import { test, expect, openTask, openTaskEditor, blurEditor } from './fixtures'
 import { listTasks } from '../../src/core/task'
 
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="180" height="90"><rect width="180" height="90" fill="#277f86"/></svg>'
@@ -26,7 +26,7 @@ test('새 할 일에 여러 사진을 드롭하고 원본 파일을 지워도 �
   await expect(orbit.page.locator('.modal')).toHaveCount(0)
   const task = (await listTasks(orbit.ctx))[0]
   expect(task.body).toContain('](../assets/'); expect(task.body).not.toContain(orbit.directory)
-  await orbit.page.getByText('사진 드롭 할 일', { exact: true }).click()
+  await openTaskEditor(orbit.page, '사진 드롭 할 일')
   await orbit.page.locator('.modal input').first().focus()
   await expect.poll(() => editor.locator('.md img').evaluateAll((imgs) => imgs.length === 2 && imgs.every((img) => (img as HTMLImageElement).naturalWidth === 180))).toBe(true)
 })
@@ -50,6 +50,7 @@ test('클립보드 사진 붙여넣기는 한 번의 실행 취소·다시 실�
   await expect(orbit.page.locator('.modal')).toHaveCount(0)
   const saved = (await listTasks(orbit.ctx)).find((row) => row.id === task.id)!
   expect(saved.body).toMatch(/^사진 앞 문장\n\n!\[클립보드.svg\]\(\.\.\/assets\//)
-  await orbit.page.getByText(task.title, { exact: true }).click(); await orbit.page.locator('.modal input').first().focus()
+  // 저장하면 상세로 돌아오므로 할 일 수정으로 다시 연다.
+  await orbit.page.locator('.task-detail').getByRole('button', { name: '할 일 수정', exact: true }).click(); await orbit.page.locator('.modal input').first().focus()
   await expect.poll(() => editor.getByAltText('클립보드.svg').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(180)
 })

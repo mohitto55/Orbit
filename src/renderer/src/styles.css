@@ -1054,3 +1054,54 @@ ol.pipe-list-items { padding-left: 20px; display: block; }
 .usage-manage { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 37px; padding: 0 14px; border-top: 1px solid #303034 !important; border-radius: 0; text-align: left; font-size: 12px; }
 .usage-manage span { color: #a8a8ad; font-size: 17px; }
 @media (max-width: 590px) { .usage-trigger { gap: 8px; } .usage-unknown { max-width: 115px; overflow: hidden; text-overflow: ellipsis; } .usage-detail-window { grid-template-columns: 1fr; } .usage-detail-window small { justify-self: start; } }
+
+/* 할 일 상세: 제목 아래 검수/시작, 실행 기록, 오른쪽 연결 문서 */
+.task-detail-wrap { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.task-detail-wrap > .banner { margin: 12px 32px 0; }
+.task-detail { flex: 1; min-height: 0; }
+.task-detail-body { width: 100%; max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+.task-back { align-self: flex-start; color: var(--muted); }
+.task-title-row { align-items: flex-start; flex-wrap: nowrap; }
+.task-title-row h2 { font-size: 24px; line-height: 1.3; word-break: keep-all; overflow-wrap: anywhere; }
+.task-meta { flex-wrap: wrap; gap: 8px; }
+.task-actions { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.task-actions > button:not(.link) { min-width: 88px; }
+.task-actions > button.link { margin-left: 8px; color: var(--muted); }
+.task-binding { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 12px 16px; display: flex; flex-direction: column; gap: 8px; }
+.task-binding p { margin: 0; }
+.task-section { margin-top: 16px; display: flex; flex-direction: column; gap: 8px; }
+.task-section h3 { margin: 0; }
+.task-runs { display: flex; flex-direction: column; }
+.task-run { border-top: 1px solid var(--line-soft); }
+.task-run:last-child { border-bottom: 1px solid var(--line-soft); }
+.task-run > summary { cursor: pointer; list-style: none; display: flex; flex-direction: column; gap: 2px; padding: 12px 4px; }
+.task-run > summary::-webkit-details-marker { display: none; }
+.task-run > summary:hover { background: var(--sunken); }
+.task-run > summary .row { gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.task-run-line { color: var(--text-2); font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-run[open] .task-run-line { white-space: normal; }
+.task-run-body { padding: 4px 4px 16px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.task-run-body .md { width: 100%; max-height: 480px; overflow: auto; }
+.task-docs h3 { margin: 0; }
+.task-link-picker { position: relative; display: flex; flex-direction: column; gap: 4px; }
+.task-link-picker input { width: 100%; }
+.task-link-options { list-style: none; margin: 0; padding: 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+.task-link-options button { width: 100%; display: grid; grid-template-columns: auto 1fr; gap: 0 8px; text-align: left; padding: 6px 8px; border: none; }
+.task-link-options button .mono { grid-column: 2; }
+.task-doc { border-bottom: 1px solid var(--line); }
+.task-doc > summary { cursor: pointer; list-style: none; display: flex; flex-direction: column; gap: 1px; padding: 10px 2px; }
+.task-doc > summary::-webkit-details-marker { display: none; }
+.task-doc-name { font-weight: 600; word-break: keep-all; overflow-wrap: anywhere; }
+.task-doc.missing .task-doc-name { color: var(--warn); }
+.task-doc-body { padding: 0 2px 14px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text-2); align-items: flex-start; }
+.task-doc-body p, .task-doc-body h4 { margin: 0; }
+.task-doc-body h4 { font-size: 12px; font-weight: 550; color: var(--muted); margin-top: 4px; }
+.task-doc-body code { background: var(--line-soft); padding: 1px 5px; border-radius: 4px; font-size: 12px; margin-right: 4px; }
+.task-doc-path { color: var(--text); }
+.task-doc-path .sep { color: var(--faint); padding: 0 4px; }
+.task-acs { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; color: var(--text); }
+.task-acs li.focus { color: var(--accent); font-weight: 550; }
+.task-unlink { color: var(--muted); margin-top: 4px; }
+@media (max-width: 1000px) { .task-detail { flex-direction: column; overflow: auto; } .task-detail > .pane-main { overflow: visible; } .task-detail > .pane-side { width: auto; border-left: none; border-top: 1px solid var(--line); overflow: visible; } }
+.task-save { justify-content: flex-end; gap: 12px; }
+.task-title-row h2 { margin: 0; }

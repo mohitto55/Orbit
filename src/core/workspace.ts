@@ -35,7 +35,11 @@ export interface ProjectSettings {
   codexCommand?: string
   claudeResumeCommand?: string
   codexResumeCommand?: string
+  /** 할 일 상세의 검수/시작 버튼이 실행하는 작업 그래프 id */
+  taskAutomations?: Partial<Record<TaskAutomationRole, string>>
 }
+
+export type TaskAutomationRole = 'review' | 'start'
 
 const DEFAULTS: Omit<ProjectSettings, 'name'> = {
   driftIntervalDays: 7,

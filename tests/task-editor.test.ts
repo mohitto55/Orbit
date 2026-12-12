@@ -48,6 +48,9 @@ beforeEach(() => {
         return saved
       }
       if (name === 'updateTask') { saved = { ...saved!, ...args[1] as Partial<Task> }; return saved }
+      if (name === 'taskContext') return { docs: [], options: [] }
+      if (name === 'getSettings') return { name: 'p', driftIntervalDays: 7, reminderTime: '09:00' }
+      if (name === 'listPipelines' || name === 'taskRuns') return []
       throw new Error(`지원하지 않는 API: ${name}`)
     },
     on() { return () => {} }
@@ -86,14 +89,16 @@ it('[TK-F11-AC5] 서식이 보이는 본문에서 바로 편집·체크하고 �
   expect(view.state.sliceDoc()).toBe(expected)
   await click('Task 만들기')
   expect(calls.find((call) => call.name === 'createTask')!.args[0]).toMatchObject({ title: '결제 검증', body: expected })
+  // 제목을 누르면 상세가 열리고, 할 일 수정에서 같은 편집기로 연다.
   await click('결제 검증')
+  await click('할 일 수정')
   expect(editor().state.sliceDoc()).toBe(expected)
   expect(host.querySelector('.modal .cm-md-h2')?.textContent).toBe('최종 검증 계획')
   const updated = expected + '\n\n추가 메모\n마지막 줄'
   await body(updated)
   await click('저장')
   expect(calls.find((call) => call.name === 'updateTask')!.args[1]).toMatchObject({ body: updated })
-  await click('결제 검증')
+  await click('할 일 수정')
   expect(editor().state.sliceDoc()).toBe(updated)
 })
 
@@ -116,12 +121,13 @@ it('기존 할 일은 마크다운으로 열리고 본문의 체크 변경도 �
   const original = saved.body
   await act(async () => root.render(createElement(Tasks, { refreshKey: 0, reloadBadges() {}, go() {} })))
   await click('기존 할 일')
+  await click('할 일 수정')
   expect(host.querySelector('.modal .cm-md-h2')?.textContent).toBe('해야 할 일')
   await act(async () => host.querySelector<HTMLInputElement>('.modal .cm-content input[type="checkbox"]')!.click())
   expect(editor().state.sliceDoc()).toContain('- [x] 검증')
   await click('취소')
   expect(saved.body).toBe(original)
   expect(calls.some((call) => call.name === 'updateTask')).toBe(false)
-  await click('기존 할 일')
+  await click('할 일 수정')
   expect(host.querySelector<HTMLInputElement>('.modal .cm-content input[type="checkbox"]')?.checked).toBe(false)
 })

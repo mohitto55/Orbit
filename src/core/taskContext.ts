@@ -1,0 +1,107 @@
+import { sourceKind, type Pipeline, type RunState } from './pipeline'
+import type { Domain } from './domain'
+import type { Spec } from './spec'
+import type { Design } from './design'
+
+/** 할 일 상세의 연결 문서 한 장. 할 일의 links 값 하나가 한 장이 된다. */
+export type LinkedDoc =
+  | { kind: 'feature'; link: string; specId: string; domainId: string; path: string[]; featureId: string; name: string; purpose: string; status: string; acs: { id: string; text: string }[]; focusAc?: string; designs: { id: string; title: string }[] }
+  | { kind: 'domain'; link: string; domainId: string; path: string[]; role: string; models: string[] }
+  | { kind: 'model'; link: string; domainId: string; path: string[]; name: string; conceptKind: string; behavior: string; code: string[] }
+  | { kind: 'design'; link: string; designId: string; domainId?: string; path: string[]; title: string; summary: string }
+  | { kind: 'missing'; link: string }
+
+function domainPath(domains: Domain[], id: string): string[] {
+  const byId = new Map(domains.map((d) => [d.id, d]))
+  const names: string[] = []
+  const seen = new Set<string>()
+  for (let cur = byId.get(id); cur && !seen.has(cur.id); cur = cur.parent ? byId.get(cur.parent) : undefined) {
+    seen.add(cur.id)
+    names.unshift(cur.title)
+  }
+  return names
+}
+
+/** 본문에서 제목과 빈 줄을 건너뛴 첫 문단 */
+function firstParagraph(content: string): string {
+  const lines: string[] = []
+  for (const raw of content.split(/\r?\n/)) {
+    const line = raw.trim()
+    if (/^(#|---|\||```|<!--)/.test(line)) { if (lines.length) break; continue }
+    if (!line) { if (lines.length) break; continue }
+    lines.push(line)
+  }
+  return lines.join(' ')
+}
+
+/**
+ * 할 일의 링크를 읽을 수 있는 문서로 바꾼다.
+ * 기능 ID, 수용 기준 ID, 도메인 ID, 설계 ID, 모델(`도메인/개념` 또는 프로젝트에서 유일한 개념 이름)을 알아본다.
+ */
+export function resolveTaskLinks(links: string[], domains: Domain[], specs: Spec[], designs: Design[]): LinkedDoc[] {
+  const designsFor = (featureId: string) => designs.filter((d) => d.basedOn.some((b) => b.feature === featureId)).map((d) => ({ id: d.id, title: d.title }))
+  const concepts = domains.flatMap((d) => d.model.map((c) => ({ domain: d, concept: c })))
+  const out: LinkedDoc[] = []
+  for (const link of [...new Set(links.map((l) => l.trim()).filter(Boolean))]) {
+    let found: LinkedDoc | undefined
+    for (const spec of specs) {
+      for (const feature of spec.features) {
+        const ac = feature.acs.find((a) => a.id === link)
+        if (feature.id !== link && !ac) continue
+        found = { kind: 'feature', link, specId: spec.id, domainId: spec.domainId, path: domainPath(domains, spec.domainId), featureId: feature.id, name: feature.name, purpose: feature.purpose, status: feature.status, acs: feature.acs.map((a) => ({ id: a.id, text: a.text })), focusAc: ac?.id, designs: designsFor(feature.id) }
+        break
+      }
+      if (found) break
+    }
+    const domain = !found && domains.find((d) => d.id === link)
+    if (domain) found = { kind: 'domain', link, domainId: domain.id, path: domainPath(domains, domain.id), role: domain.role.trim(), models: domain.model.map((c) => c.name) }
+    const design = !found && designs.find((d) => d.id === link)
+    if (design) {
+      const owner = domains.find((d) => d.folder === design.folder)
+      found = { kind: 'design', link, designId: design.id, domainId: owner?.id, path: owner ? domainPath(domains, owner.id) : [], title: design.system ? '시스템 공통 설계' : design.title, summary: firstParagraph(design.content) }
+    }
+    if (!found) {
+      const slash = link.lastIndexOf('/')
+      const [scope, name] = slash > 0 ? [link.slice(0, slash).trim(), link.slice(slash + 1).trim()] : ['', link]
+      const matches = concepts.filter(({ domain: d, concept: c }) => c.name === name && (!scope || d.id === scope || d.title === scope))
+      if (matches.length === 1) {
+        const { domain: d, concept: c } = matches[0]
+        found = { kind: 'model', link, domainId: d.id, path: [...domainPath(domains, d.id), c.name], name: c.name, conceptKind: c.kind, behavior: c.behavior, code: c.code }
+      }
+    }
+    out.push(found ?? { kind: 'missing', link })
+  }
+  return out
+}
+
+export const TASK_ROLE_LABEL = { review: '검수', start: '시작' } as const
+
+/** 할 일 하나를 받을 수 있는 그래프 입력의 id. 없으면 버튼에 연결할 수 없다. */
+export function taskGraphPort(graph: Pipeline | undefined): string {
+  if (!graph) throw new Error('작업 그래프를 찾을 수 없습니다')
+  if (graph.template) throw new Error('함수는 버튼에 연결할 수 없습니다. 작업 그래프를 고르세요')
+  const param = graph.nodes.find((n) => n.kind === 'function-input')?.params?.find((p) => sourceKind(p.type) === 'task')
+  if (!param) throw new Error(`"${graph.title}"에는 할 일(Task) 입력이 없습니다. 그래프 입력에 Task 타입을 추가하세요`)
+  return param.id
+}
+
+/** 실행에서 가장 나중에 나온 출력. 에이전트 응답이나 Print 값이 여기에 담긴다. */
+export function finalResponse(state: RunState): { node: string; text: string; at?: string } | undefined {
+  const outputs = Object.values(state.nodes).filter((n) => n.output?.trim() || n.structuredOutput)
+  const last = outputs.sort((a, b) => (a.outputOrder ?? 0) - (b.outputOrder ?? 0) || (a.outputAt ?? '').localeCompare(b.outputAt ?? '')).at(-1)
+  if (!last) return undefined
+  const text = last.output?.trim() ? last.output.trim() : JSON.stringify(last.structuredOutput, null, 2)
+  return { node: last.name ?? '', text, at: last.outputAt }
+}
+
+/** 자료 연결에서 고를 수 있는 값. 이름이나 ID로 찾고 links에는 id를 넣는다. */
+export function taskLinkOptions(domains: Domain[], specs: Spec[], designs: Design[]): { id: string; label: string; kind: string }[] {
+  const out: { id: string; label: string; kind: string }[] = []
+  for (const s of specs) for (const f of s.features) if (f.status !== '폐기') out.push({ id: f.id, label: `${f.name} (${domainPath(domains, s.domainId).join(' › ')})`, kind: '기능 명세' })
+  for (const d of domains) out.push({ id: d.id, label: domainPath(domains, d.id).join(' › '), kind: '도메인' })
+  const names = new Map<string, number>()
+  for (const d of domains) for (const c of d.model) names.set(c.name, (names.get(c.name) ?? 0) + 1)
+  for (const d of domains) for (const c of d.model) out.push({ id: names.get(c.name) === 1 ? c.name : `${d.id}/${c.name}`, label: [...domainPath(domains, d.id), c.name].join(' › '), kind: '모델' })
+  for (const d of designs) out.push({ id: d.id, label: d.system ? '시스템 공통 설계' : d.title, kind: '설계' })
+  return out
+}
