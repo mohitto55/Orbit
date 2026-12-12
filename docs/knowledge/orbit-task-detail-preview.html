@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Orbit · 이전 방 버전 복원</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--bg:#15181d;--side:#111418;--rule:#2b3038;--ink:#eef1f5;--sub:#a9b1bc;--dim:#8b939e;--jade:#5fb8a6;--jade-ink:#0d1a17}
+html{background:var(--bg)}
+body{font-family:"Malgun Gothic",system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);background:var(--bg);font-size:18px;line-height:1.55;min-height:100vh;display:grid;grid-template-columns:176px minmax(0,1fr)}
+a{color:var(--ink);text-underline-offset:3px}
+:focus-visible{outline:2px solid var(--jade);outline-offset:3px;border-radius:4px}
+.shell{background:var(--side);border-right:1px solid var(--rule);padding:28px 16px;font-size:15px}
+.brand{font-size:19px;font-weight:700;padding:0 10px 28px}
+.shell ul{list-style:none}
+.shell li{padding:8px 10px;color:var(--sub);border-radius:6px}
+.shell li[aria-current]{background:#1e232a;color:var(--ink);font-weight:600}
+.content{display:grid;grid-template-columns:minmax(0,720px) 330px;gap:0 56px;justify-content:center;padding:52px 48px}
+article{min-width:0}
+h1{font-size:36px;line-height:1.25;font-weight:700;letter-spacing:-.01em}
+.intro{margin-top:14px;color:var(--sub);max-width:38em}
+.actions{display:flex;gap:12px;margin-top:28px}
+.actions button{font:inherit;font-size:17px;font-weight:600;min-width:96px;padding:10px 22px;border-radius:8px;cursor:pointer;border:1px solid #3a414b;background:transparent;color:var(--ink)}
+.actions #run-review{background:var(--jade);border-color:var(--jade);color:var(--jade-ink)}
+.actions button:hover{border-color:var(--sub)}
+.log{margin-top:52px}
+h2{font-size:21px;font-weight:700;display:flex;align-items:baseline;gap:10px}
+h2 small{font-size:15px;font-weight:400;color:var(--dim)}
+.log details{border-top:1px solid var(--rule)}
+.log details:last-child{border-bottom:1px solid var(--rule)}
+.log h2{margin-bottom:12px}
+summary{cursor:pointer;list-style:none;display:grid;grid-template-columns:18px 1fr;gap:0 12px;padding:16px 0}
+summary::-webkit-details-marker{display:none}
+summary::before{content:"";width:8px;height:8px;margin-top:9px;border-right:2px solid var(--sub);border-bottom:2px solid var(--sub);transform:rotate(-45deg);transition:transform .15s}
+details[open]>summary::before{transform:rotate(45deg);margin-top:6px}
+.row{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline}
+.row strong{font-weight:600}
+.meta{font-size:15px;color:var(--dim)}
+.ok{font-size:15px;font-weight:600;color:var(--jade)}
+.ok::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--jade);margin-right:6px;vertical-align:2px}
+.line{grid-column:2;color:var(--sub);margin-top:2px}
+.body{padding:0 0 18px 30px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:8px 20px;font-size:17px}
+dt{color:var(--dim);font-size:15px;padding-top:2px}
+dd{color:var(--ink)}
+aside{border-left:1px solid var(--rule);padding-left:32px;min-width:0}
+aside h2{font-size:17px;margin-bottom:8px}
+aside details{border-bottom:1px solid var(--rule)}
+aside summary{padding:13px 0}
+.kind{font-size:15px;color:var(--dim)}
+.name{font-weight:600;grid-column:2}
+.doc{padding:0 0 16px 30px;font-size:16px;color:var(--sub)}
+.doc h3{font-size:15px;font-weight:600;color:var(--dim);margin:10px 0 2px}
+.doc p+p{margin-top:6px}
+code{font-family:Consolas,"Cascadia Mono",monospace;font-size:15px;color:var(--ink)}
+.path{color:var(--ink)}
+.path span{color:var(--dim);padding:0 4px}
+@media (max-width:1000px){body{grid-template-columns:1fr}.shell{border-right:0;border-bottom:1px solid var(--rule);padding:14px 24px;display:flex;align-items:center;gap:24px}.brand{padding:0}.shell ul{display:flex;gap:4px}.content{grid-template-columns:minmax(0,720px);padding:40px 32px}aside{border-left:0;border-top:1px solid var(--rule);padding:28px 0 0;margin-top:48px}}
+@media (max-width:720px){body{font-size:17px}.shell ul li:not([aria-current]){display:none}.content{padding:28px 18px}h1{font-size:30px}.body,.doc{padding-left:0}dl{grid-template-columns:1fr;gap:2px}dd{margin-bottom:8px}.actions button{flex:1}}
+p,dd,.name,.line{word-break:keep-all;overflow-wrap:break-word}
+@media (min-width:1001px) and (max-width:1190px){body{grid-template-columns:150px minmax(0,1fr)}.content{grid-template-columns:minmax(0,1fr) 280px;gap:28px;padding:40px 28px}aside{padding-left:22px}}
+@media (max-width:1000px){body{grid-template-rows:auto 1fr}.content{align-content:start}}
+@media (prefers-reduced-motion:reduce){summary::before{transition:none}}
+.title-row,.docs-row{display:flex;align-items:baseline;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.title-row a,.docs-row a,.doc a,.shell .guide-link{font-size:15px;color:var(--sub);text-underline-offset:4px}
+.doc a{display:inline-block;margin-top:10px}
+.shell .guide-link{display:inline-block;margin:22px 10px 0}
+@media(max-width:1000px){.shell{flex-wrap:wrap}.shell .guide-link{margin:0}}
+</style></head><body>
+<nav class="shell" aria-label="작업 공간">
+<div class="brand">Orbit</div>
+<ul><li aria-current="page">할 일</li><li>기능 명세</li><li>도메인</li><li>작업 그래프</li></ul>
+<a class="guide-link" href="orbit-authoring-preview.html#guide">작성 안내</a>
+</nav>
+<main class="content">
+<article aria-labelledby="task-title">
+<div class="title-row"><h1 id="task-title">이전 방 버전 복원</h1><a href="orbit-authoring-preview.html?mode=example#task">할 일 수정</a></div>
+<p class="intro">방 관리자가 저장된 버전을 선택해 현재 방에 다시 적용합니다.</p>
+<div class="actions"><button type="button" id="run-review" aria-controls="review-log" title="검수 응답 예시 펼치기">검수</button><button type="button" id="run-work" aria-controls="work-log" title="시작 응답 예시 펼치기">시작</button></div>
+<section class="log" aria-labelledby="log-title">
+<h2 id="log-title">실행 기록 <small>예시</small></h2>
+<details id="review-log">
+<summary><span class="row"><strong>검수 응답</strong><span class="meta">10:42</span><span class="ok">통과</span></span><span class="line">작업 범위가 기능 명세의 수용 기준과 일치합니다.</span></summary>
+<div class="body"><dl>
+<dt>검토 범위</dt><dd>선택한 방 버전의 설정, 프롬프트, 대화 트리거</dd>
+<dt>확인 조건</dt><dd>복원 대상은 방 관리자가 선택한 버전의 스냅샷입니다.</dd>
+
+</dl></div>
+</details>
+<details id="work-log">
+<summary><span class="row"><strong>시작 응답</strong><span class="meta">10:58</span><span class="ok">완료</span></span><span class="line">선택한 버전의 스냅샷을 적용하고 복원 결과를 확인했습니다.</span></summary>
+<div class="body"><dl>
+<dt>구현 결과</dt><dd>스냅샷에서 읽은 설정, 프롬프트, 대화 트리거를 현재 방에 적용했습니다.</dd>
+<dt>검증</dt><dd>세 항목이 선택한 버전과 일치하는지, 후속 반영을 재시도해도 버전이 중복 생성되지 않는지 확인했습니다.</dd>
+
+</dl></div>
+</details>
+</section>
+</article>
+<aside aria-labelledby="docs-title">
+<div class="docs-row"><h2 id="docs-title">연결 문서</h2><a href="orbit-authoring-preview.html?mode=example#link">자료 연결</a></div>
+<details open>
+<summary><span class="kind">기능 명세 · RVER-F02</span><span class="name">이전 방 버전 복원</span></summary>
+<div class="doc">
+<h3>수용 기준</h3><p class="path">선택한 버전의 설정, 프롬프트, 트리거를 복원한다.</p><a href="orbit-authoring-preview.html?mode=example#spec/room-feature">기능 명세 수정</a></div>
+</details>
+<details>
+<summary><span class="kind">도메인</span><span class="name">방 버전 스냅샷</span></summary>
+<div class="doc"><h3>소유 위치</h3><p class="path">방 설정<span>›</span>방 버전과 적용<span>›</span>방 버전 스냅샷</p><a href="orbit-authoring-preview.html?mode=example#model/room-snapshot">모델 수정</a></div>
+</details>
+<details>
+<summary><span class="kind">현재 구현</span><span class="name">복원 흐름</span></summary>
+<div class="doc"><p><code>restore_version()</code></p><p>저장된 스냅샷을 불러와 방의 설정, 프롬프트, 트리거에 적용하는 진입점입니다.</p><a href="orbit-authoring-preview.html?mode=example#implementation/room-flow">구현 흐름 수정</a></div>
+</details>
+</aside>
+</main>
+<script>
+  for (const button of document.querySelectorAll('button[aria-controls]')) {
+    const log = document.getElementById(button.getAttribute('aria-controls'));
+    button.addEventListener('click', () => {
+      log.open = true;
+      log.querySelector('summary').focus({preventScroll: true});
+      log.scrollIntoView({block: 'nearest'});
+    });
+  }
+</script>
+</body></html>
