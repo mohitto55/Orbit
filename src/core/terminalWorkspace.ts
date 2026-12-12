@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, promises as fs, renameSync, rmSync, statSync, writeFileSync } from 'fs'
+import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, promises as fs, renameSync, rmSync, statSync, writeFileSync } from 'fs'
 import { randomUUID } from 'crypto'
 import os from 'os'
 import path from 'path'
@@ -302,6 +302,13 @@ export class TerminalWorkspace {
       try { raw = await fs.readFile(this.file, 'utf8') }
       catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error }
       if (this.stopped) return
+      // 강제 종료로 NUL이나 공백만 남은 파일은 되살릴 내용이 없다. 터미널 전체를 막지 않고 원본을 옆에 보관한 채 빈 작업 공간으로 시작한다.
+      if (/^[\0\s]*$/.test(raw)) {
+        const kept = `${this.file}.corrupt-${Date.now()}`
+        await fs.rename(this.file, kept)
+        this.events.onError?.(`터미널 저장 파일이 비어 있어 탭을 복원하지 못했습니다. 원본은 ${path.basename(kept)}에 보관했습니다`)
+        return
+      }
       const saved = JSON.parse(raw) as { tabs?: SavedTab[]; active?: string; groups?: TerminalGroup[]; activeGroup?: string }
       if (!Array.isArray(saved.tabs)) throw new Error('터미널 저장 파일을 읽을 수 없습니다')
       // 그룹이 없는 구버전 저장 파일은 모든 탭을 미분류로 복원한다.
@@ -948,7 +955,12 @@ export class TerminalWorkspace {
     if (this.restoring) return
     mkdirSync(path.dirname(this.file), { recursive: true })
     const pending = `${this.file}.tmp`
-    writeFileSync(pending, JSON.stringify({ tabs: [...this.tabs.values()], groups: this.groups, active: this.active, activeGroup: this.activeGroup }))
+    // 디스크에 내려쓴 뒤 바꾼다. 그렇지 않으면 강제 종료 시 이름만 바뀌고 내용이 NUL로 남을 수 있다.
+    const fd = openSync(pending, 'w')
+    try {
+      writeFileSync(fd, JSON.stringify({ tabs: [...this.tabs.values()], groups: this.groups, active: this.active, activeGroup: this.activeGroup }))
+      fsyncSync(fd)
+    } finally { closeSync(fd) }
     renameSync(pending, this.file)
   }
 }
