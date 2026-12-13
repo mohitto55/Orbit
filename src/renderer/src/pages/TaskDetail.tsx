@@ -2,12 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { api, on } from '../api'
 import type { PageProps } from '../App'
 import type { Task } from '../types'
-import { Badge, Empty, errorToast, toast, useLoad } from '../ui'
+import { Badge, Empty, askChange, errorToast, toast, useLoad } from '../ui'
 import { LiveMarkdownEditor } from '../LiveMarkdownEditor'
 import { Markdown } from '../Markdown'
 import { RUN_LABEL, useAutomation } from '../Automation'
-import { taskGraphPort, TASK_ROLE_LABEL, type LinkedDoc, type ModelRefView } from '../../../core/taskContext'
-import { NewModelModal } from '../Authoring'
+import { parseSpecProposals, taskGraphPort, TASK_ROLE_LABEL, type LinkedDoc, type ModelRefView, type SpecProposal } from '../../../core/taskContext'
 import type { RunState } from '../../../core/pipeline'
 
 type Role = keyof typeof TASK_ROLE_LABEL
@@ -33,6 +32,12 @@ export function TaskDetail({ task, go, onBack, onEdit, onChanged }: { task: Task
   const [settings, reloadSettings] = useLoad(() => api.getSettings(), [])
   const [graphs] = useLoad(() => api.listPipelines(), [])
   const [runs, reloadRuns] = useLoad(() => api.taskRuns(task.id, 10), [task.id])
+  // 가장 최근 응답의 명세 변경안 (기능마다 하나)
+  const proposals = new Map<string, SpecProposalFrom>()
+  for (const r of runs ?? []) {
+    if (r.status !== 'done' || !r.response) continue
+    for (const p of parseSpecProposals(r.response.text)) if (!proposals.has(p.featureId)) proposals.set(p.featureId, { ...p, runId: r.runId, role: r.role ? TASK_ROLE_LABEL[r.role] : r.title })
+  }
   const [choosing, setChoosing] = useState<Role | null>(null)
   const [starting, setStarting] = useState<Role | null>(null)
   const [open, setOpen] = useState<string | null>(null)
@@ -166,9 +171,9 @@ export function TaskDetail({ task, go, onBack, onEdit, onChanged }: { task: Task
           <h3>연결 문서</h3>
         </div>
         <LinkPicker options={context?.options ?? []} linked={task.links} onAdd={(id) => setLinks([...task.links, id], '연결했습니다')} />
-        <AuthorLinks docs={context?.docs ?? []} go={go} onModel={(ref) => setLinks([...task.links, ref], '모델을 만들고 이 할 일에 연결했습니다')} />
+        <AuthorLinks taskId={task.id} go={go} />
         {context && context.docs.length === 0 && <p className="small muted">연결한 기능 명세, 도메인, 모델, 설계가 없습니다. 위에서 이름이나 ID로 찾아 연결하세요.</p>}
-        {context?.docs.map((doc, i) => <DocCard key={doc.link} doc={doc} defaultOpen={i === 0} go={go} onUnlink={() => setLinks(task.links.filter((l) => l.trim() !== doc.link), '연결을 해제했습니다')} />)}
+        {context?.docs.map((doc, i) => <DocCard key={doc.link} doc={doc} defaultOpen={i === 0} go={go} proposal={doc.kind === 'feature' ? proposals.get(doc.featureId) : undefined} onApplied={() => { reloadContext(); onChanged() }} onUnlink={() => setLinks(task.links.filter((l) => l.trim() !== doc.link), '연결을 해제했습니다')} />)}
       </aside>
     </div>
   )
@@ -239,30 +244,19 @@ function LinkPicker({ options, linked, onAdd }: { options: { id: string; label: 
 }
 
 /**
- * 찾는 자료가 없을 때 새로 쓰는 곳. 모델은 이 자리에서 만들고 바로 이 할 일에 잇는다.
- * 명세와 세부 구현은 연결한 기능이나 도메인이 있으면 그 도메인의 해당 탭으로 간다.
+ * 찾는 자료가 없을 때 새로 쓰는 곳. 작성 화면에서 저장하면 이 할 일에 자동으로 연결되고 자료 연결로 돌아온다.
  */
-function AuthorLinks({ docs, go, onModel }: { docs: LinkedDoc[]; go: PageProps['go']; onModel: (ref: string) => void }) {
-  const [creating, setCreating] = useState(false)
-  const [domains] = useLoad(() => (creating ? api.listDomains() : Promise.resolve(null)), [creating])
-  const owner = docs.find((d): d is Extract<LinkedDoc, { domainId: string }> => 'domainId' in d && typeof d.domainId === 'string')?.domainId
-  const open = (tab: 'spec' | 'design') => go('domains', owner ? `${owner}#${tab}` : undefined)
+function AuthorLinks({ taskId, go }: { taskId: string; go: PageProps['go'] }) {
+  const open = (section: string) => go('author', `${section}?task=${encodeURIComponent(taskId)}`)
   return (
     <div className="task-author">
       <span className="small muted">찾는 자료가 없다면</span>
       <div className="row">
-        <button className="link small" onClick={() => open('spec')} title={owner ? '연결한 도메인의 명세 탭으로 갑니다' : '도메인 화면으로 갑니다'}>기능 명세 작성</button>
-        <button className="link small" onClick={() => setCreating(true)}>새 모델 작성</button>
-        <button className="link small" onClick={() => open('design')}>세부 구현 작성</button>
+        <button className="link small" onClick={() => open('spec')}>기능 명세 작성</button>
+        <button className="link small" onClick={() => open('model')}>모델 작성</button>
+        <button className="link small" onClick={() => open('implementation')}>세부 구현 작성</button>
+        <button className="link small" onClick={() => open('link')}>자료 연결 화면</button>
       </div>
-      {creating && domains && (
-        <NewModelModal
-          domains={domains}
-          defaultDomainId={owner}
-          onClose={() => setCreating(false)}
-          onCreated={(ref) => { setCreating(false); onModel(ref) }}
-        />
-      )}
     </div>
   )
 }
@@ -282,7 +276,7 @@ function Path({ parts }: { parts: string[] }) {
   return <p className="task-doc-path">{parts.map((p, i) => <span key={i}>{i > 0 && <span className="sep" aria-hidden>›</span>}{p}</span>)}</p>
 }
 
-function DocCard({ doc, defaultOpen, go, onUnlink }: { doc: LinkedDoc; defaultOpen: boolean; go: PageProps['go']; onUnlink: () => void }) {
+function DocCard({ doc, defaultOpen, go, onUnlink, proposal, onApplied }: { doc: LinkedDoc; defaultOpen: boolean; go: PageProps['go']; onUnlink: () => void; proposal?: SpecProposalFrom; onApplied: () => void }) {
   const name = doc.kind === 'feature' ? doc.name : doc.kind === 'domain' ? doc.path.at(-1) ?? doc.link : doc.kind === 'model' ? doc.name : doc.kind === 'design' ? doc.title : doc.link
   const kind = doc.kind === 'feature' ? `${KIND_LABEL.feature} ${doc.featureId}` : KIND_LABEL[doc.kind]
   return (
@@ -310,6 +304,7 @@ function DocCard({ doc, defaultOpen, go, onUnlink }: { doc: LinkedDoc; defaultOp
               </li>
             ))}</ol>
           )}
+          {proposal ? <SpecChange doc={doc} proposal={proposal} onApplied={onApplied} /> : <ProposalFormat doc={doc} />}
           {doc.designs.length > 0 && <><h4>현재 구현</h4><ul className="task-acs">{doc.designs.map((d) => <li key={d.id}>{d.title}</li>)}</ul></>}
           <div className="row"><button className="link small" onClick={() => go('domains', `${doc.domainId}#spec`)}>명세 열기</button>{doc.designs.length > 0 && <button className="link small" onClick={() => go('domains', `${doc.domainId}#design`)}>설계 열기</button>}</div>
         </>}
@@ -358,6 +353,83 @@ function DocCard({ doc, defaultOpen, go, onUnlink }: { doc: LinkedDoc; defaultOp
         {doc.kind === 'missing' && <p className="small muted">"{doc.link}"에 해당하는 기능, 도메인, 모델, 설계가 없습니다. 이름이 바뀌었으면 연결을 해제하고 다시 연결하세요.</p>}
         <button className="link small task-unlink" onClick={onUnlink}>연결 해제</button>
       </div>
+    </details>
+  )
+}
+
+type SpecProposalFrom = SpecProposal & { runId: string; role: string }
+type FeatureDoc = Extract<LinkedDoc, { kind: 'feature' }>
+
+/**
+ * 명세 변경안: 검수나 시작 응답이 제안한 수용 기준을 지금 명세와 나란히 보여주고, 반영하면 명세에 저장한다.
+ * 변경안은 바뀐 뒤의 수용 기준 전체 목록이다. 번호가 같은 수용 기준은 상세 동작을 그대로 둔다.
+ */
+function SpecChange({ doc, proposal, onApplied }: { doc: FeatureDoc; proposal: SpecProposalFrom; onApplied: () => void }) {
+  const key = `orbit:spec-change:${proposal.runId}:${proposal.featureId}`
+  const [hidden, setHidden] = useState(() => localStorage.getItem(key) ?? '')
+  const [busy, setBusy] = useState(false)
+  const num = (id: string) => Number(id.match(/-AC(\d+)$/)?.[1] ?? 0)
+  const before = doc.acs.map((a) => ({ num: num(a.id), text: a.text }))
+  const same = before.length === proposal.acs.length && before.every((a, i) => a.num === proposal.acs[i].num && a.text === proposal.acs[i].text)
+  if (same || hidden) return hidden === 'applied' ? <p className="small muted spec-change-done">{proposal.role} 응답의 명세 변경을 반영했습니다.</p> : null
+  const changed = new Set(proposal.acs.filter((a) => a.num === 0 || before.find((b) => b.num === a.num)?.text !== a.text).map((a) => `${a.num}:${a.text}`))
+  const removed = before.filter((b) => !proposal.acs.some((a) => a.num === b.num))
+  const apply = async () => {
+    setBusy(true)
+    try {
+      const spec = (await api.listSpecs()).find((s) => s.id === doc.specId)
+      const feature = spec?.features.find((f) => f.id === doc.featureId)
+      if (!spec || !feature) throw new Error('기능 명세를 찾을 수 없습니다')
+      const acs = proposal.acs.map((a, i) => {
+        const old = a.num > 0 ? feature.acs.find((x) => x.num === a.num) : undefined
+        return old ? { ...old, text: a.text } : { id: `proposal-${i}`, num: 0, text: a.text }
+      })
+      const features = spec.features.map((f) => (f.id === feature.id ? { ...f, acs } : f))
+      let r = await api.saveFeatures(spec.id, features, null).catch(async (e: Error) => {
+        if (!/요약/.test(e.message)) throw e
+        const change = await askChange(`${proposal.role} 응답의 명세 변경 반영`, 'major')
+        return change ? api.saveFeatures(spec.id, features, change) : null
+      })
+      if (!r) return
+      localStorage.setItem(key, 'applied'); setHidden('applied')
+      toast('명세에 반영했습니다')
+      onApplied()
+    } catch (e) {
+      errorToast(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="spec-change" aria-label="명세 변경안">
+      <h4>명세 변경안 <span className="small muted">{proposal.role} 응답</span></h4>
+      <div className="spec-change-cols">
+        <div>
+          <span className="small muted">지금</span>
+          <ol>{before.map((a) => <li key={a.num} className={removed.includes(a) ? 'removed' : ''}><span className="mono small muted">AC{a.num}</span> <Markdown source={a.text} className="small" /></li>)}</ol>
+        </div>
+        <div>
+          <span className="small muted">바뀐 뒤</span>
+          <ol>{proposal.acs.map((a, i) => <li key={i} className={changed.has(`${a.num}:${a.text}`) ? 'added' : ''}><span className="mono small muted">{a.num ? `AC${a.num}` : '새 기준'}</span> <Markdown source={a.text} className="small" /></li>)}</ol>
+        </div>
+      </div>
+      <div className="row">
+        <button className="primary small" disabled={busy} onClick={apply}>반영</button>
+        <button className="link small" onClick={() => { localStorage.setItem(key, 'dismissed'); setHidden('dismissed') }}>반영하지 않음</button>
+      </div>
+    </div>
+  )
+}
+/** 검수나 시작 그래프가 명세 변경을 제안하는 형식. 그래프의 지시문에 붙여 쓴다. */
+function ProposalFormat({ doc }: { doc: FeatureDoc }) {
+  const num = (id: string) => id.match(/-AC(\d+)$/)?.[1] ?? '0'
+  const sample = ['```orbit-spec ' + doc.featureId, ...doc.acs.map((a) => `AC${num(a.id)}: ${a.text.replace(/\n/g, ' ')}`), '- 새로 필요한 수용 기준', '```'].join('\n')
+  return (
+    <details className="spec-change-format">
+      <summary className="small muted">응답으로 명세 변경 받기</summary>
+      <p className="small muted">검수나 시작 그래프의 응답에 아래 블록이 있으면 이 카드에 지금과 바뀐 뒤를 나란히 보여주고 반영 버튼을 띄웁니다. 블록에는 바뀐 뒤의 수용 기준 전체를 적고, 새 기준은 - 로 시작합니다.</p>
+      <pre className="small">{sample}</pre>
+      <button className="link small" onClick={() => navigator.clipboard.writeText(sample).then(() => toast('형식을 복사했습니다'), errorToast)}>형식 복사</button>
     </details>
   )
 }

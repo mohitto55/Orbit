@@ -17,7 +17,7 @@ import * as kg from '../core/graph'
 import * as df from '../core/diff'
 import { buildDomainMap, buildDomainScope } from '../core/domainmap'
 import { checkAnchors } from '../core/codecheck'
-import { appendConcept, ensureModelSection, type NewConcept } from '../core/model'
+import { appendConcept, ensureModelSection, replaceConcept, type NewConcept } from '../core/model'
 import { listChanges, readSnapshot, type ChangeInput, type ChangeSet } from '../core/changes'
 import { exists, writeMd } from '../core/md'
 import type { TerminalKind, TerminalSnapshot } from '../core/terminal'
@@ -434,6 +434,24 @@ export function createApi(deps: ApiDeps) {
       await afterChange(r.change)
       return { domain: r.domain, ref: `${domainId}/${name}` }
     },
+    /** 모델 표의 한 줄을 고친다. 이름을 바꾸면 그 모델을 참조하던 상세 동작과 실행 단계는 다시 연결해야 한다. */
+    async updateConcept(domainId: string, oldName: string, input: NewConcept) {
+      const c = need()
+      const domain = (await dm.listDomains(c)).find((d) => d.id === domainId)
+      if (!domain) throw new Error(`도메인을 찾을 수 없습니다: ${domainId}`)
+      const content = replaceConcept(domain.content, oldName, input)
+      const name = input.name.trim()
+      const r = await dm.saveDomain(c, domainId, { content }, { size: 'minor', summary: `모델 수정: ${name}` })
+      await afterChange(r.change)
+      return { domain: r.domain, ref: `${domainId}/${name}` }
+    },
+    /** 작성 화면의 자료 연결에서 찾을 수 있는 모든 자료 */
+    async authorSources() {
+      const c = need()
+      const domains = await dm.listDomains(c)
+      const [specs, designs] = await Promise.all([sp.listSpecs(c, domains), ds.listDesigns(c)])
+      return taskLinkOptions(domains, specs, designs)
+    },
     async history(target: string) {
       return (await listChanges(need())).filter((c) => c.target === target).reverse()
     },
@@ -479,7 +497,7 @@ export function createApi(deps: ApiDeps) {
     },
     createDesign: (specId: string, featureId: string) => ds.createDesign(need(), specId, featureId),
     createSystemDesign: () => ds.createSystemDesign(need()),
-    saveDesignSteps: (id: string, steps: ds.DesignStep[]) => ds.saveDesignSteps(need(), id, steps),
+    saveDesignSteps: (id: string, steps: ds.DesignStep[], title?: string) => ds.saveDesignSteps(need(), id, steps, title),
     async saveDesign(id: string, content: string, change: ChangeInput, sections: string[] = []) {
       const r = await ds.saveDesign(need(), id, content, change, sections)
       return { ...r, review: await afterChange(r.change) }

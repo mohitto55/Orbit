@@ -197,13 +197,13 @@ export function NewModelModal({ domains, defaultDomainId, onClose, onCreated }: 
  * 작성 안내: 할 일에 원하는 결과를 먼저 적고, 이미 있는 자료는 연결하고, 새로 결정한 내용만 문서에 추가한다.
  * 각 항목은 그 작성 화면으로 바로 간다.
  */
-export function AuthorGuide({ defaultOpen, onNewTask, go }: { defaultOpen: boolean; onNewTask: () => void; go: PageProps['go'] }) {
+export function AuthorGuide({ defaultOpen, go }: { defaultOpen: boolean; go: PageProps['go'] }) {
   const routes: { title: string; text: string; action: () => void }[] = [
-    { title: '할 일 작성', text: '모든 작업의 출발점입니다. 제목과 목표만 있으면 저장되고, 명세나 모델은 나중에 연결해도 됩니다.', action: onNewTask },
-    { title: '기존 자료 연결', text: '할 일 제목을 눌러 상세를 열고 오른쪽 자료 연결에서 이미 있는 기능 명세, 도메인, 모델, 설계를 찾아 연결합니다.', action: () => {} },
-    { title: '기능 명세 작성', text: '사용자가 보게 될 동작이 새로 생기거나 바뀔 때만 씁니다. 기능마다 상세 동작을 펼쳐 언제, 누가, 무엇을 하면, 결과, 수용 기준을 적습니다.', action: () => go('domains') },
-    { title: '도메인, 모델 작성', text: '새로 다뤄야 할 개념이 생겼을 때만 씁니다. 모델은 소유 도메인 한 곳에 속하고, 상세 동작이나 실행 단계에서 바로 만들 수도 있습니다.', action: () => go('domains') },
-    { title: '세부 구현 작성', text: '코드가 어떤 순서로 모델을 읽고 저장하는지 실행 단계로 적습니다. 각 단계에 모델과 담당 함수를 잇습니다.', action: () => go('domains') }
+    { title: '할 일 작성', text: '모든 작업의 출발점입니다. 제목과 목표만 있으면 저장되고, 명세나 모델은 나중에 연결해도 됩니다.', action: () => go('author', 'task') },
+    { title: '기존 자료 연결', text: '할 일 제목을 눌러 상세를 열고 오른쪽 자료 연결에서 이미 있는 기능 명세, 도메인, 모델, 설계를 찾아 연결합니다.', action: () => go('author', 'link') },
+    { title: '기능 명세 작성', text: '사용자가 보게 될 동작이 새로 생기거나 바뀔 때만 씁니다. 기능마다 상세 동작을 펼쳐 언제, 누가, 무엇을 하면, 결과, 수용 기준을 적습니다.', action: () => go('author', 'spec') },
+    { title: '도메인, 모델 작성', text: '새로 다뤄야 할 개념이 생겼을 때만 씁니다. 모델은 소유 도메인 한 곳에 속하고, 상세 동작이나 실행 단계에서 바로 만들 수도 있습니다.', action: () => go('author', 'model') },
+    { title: '세부 구현 작성', text: '코드가 어떤 순서로 모델을 읽고 저장하는지 실행 단계로 적습니다. 각 단계에 모델과 담당 함수를 잇습니다.', action: () => go('author', 'implementation') }
   ]
   return (
     <details className="author-guide" open={defaultOpen}>
@@ -216,7 +216,7 @@ export function AuthorGuide({ defaultOpen, onNewTask, go }: { defaultOpen: boole
       <ul className="author-routes">
         {routes.map((r, i) => (
           <li key={r.title}>
-            {i === 1 ? <b>{r.title}</b> : <button className="link" onClick={r.action}>{r.title}</button>}
+            <button className="link" onClick={r.action}>{r.title}</button>
             <p className="small muted">{r.text}</p>
           </li>
         ))}

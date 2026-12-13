@@ -146,6 +146,35 @@ export function appendConcept(content: string, input: NewConcept): string {
   return [...lines.slice(0, end), row, ...lines.slice(end)].join('\n')
 }
 
+/**
+ * 모델 표에서 이름이 oldName인 줄을 고친다. 관계 칸은 그대로 둔다.
+ * 새 이름이 다른 개념과 겹치면 오류.
+ */
+export function replaceConcept(content: string, oldName: string, input: NewConcept): string {
+  const name = input.name.trim().replace(/\r?\n/g, ' ')
+  if (!name) throw new Error('모델 이름을 입력하세요')
+  const range = modelSectionRange(content)
+  if (!range) throw new Error(`모델을 찾을 수 없습니다: ${oldName}`)
+  if (name !== oldName && parseModel(content).some((c) => c.name === name)) throw new Error(`이 도메인에 이미 있는 모델입니다: ${name}`)
+  const lines = content.split('\n')
+  let header: string[] | null = null
+  for (let i = range.start + 1; i < range.end; i++) {
+    const l = lines[i]
+    if (!l.trim().startsWith('|')) continue
+    const cells = splitRow(l)
+    if (!header) { if (cells[0] === '개념') header = cells; continue }
+    if (/^[-:\s|]+$/.test(l.trim())) continue
+    const col = (h: string) => header!.indexOf(h)
+    if ((cells[col('개념')] ?? '').replace(/\*\*/g, '').trim() !== oldName) continue
+    const code = (input.code ?? []).map((c) => c.trim()).filter(Boolean).map((c) => `\`${c.replace(/`/g, '')}\``).join(', ')
+    const values: Record<string, string> = { 개념: modelCell(name), 종류: modelCell(input.kind), '상태·행위': modelCell(input.behavior), 불변식: modelCell(input.invariants), 코드: code }
+    const next = header.map((h, k) => (h in values ? values[h] : (cells[k] ?? '').replace(/\|/g, '\\|')))
+    lines[i] = `| ${next.join(' | ')} |`
+    return lines.join('\n')
+  }
+  throw new Error(`모델을 찾을 수 없습니다: ${oldName}`)
+}
+
 export interface ConceptRef {
   domainId: string
   name: string

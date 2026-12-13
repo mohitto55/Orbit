@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { createDomain, listDomains, saveDomain } from '../src/core/domain'
 import { addFeature, createSpec, getSpec, saveFeatures } from '../src/core/spec'
 import { createDesign, listDesigns, saveDesignSteps } from '../src/core/design'
-import { appendConcept, ensureModelSection, parseModel } from '../src/core/model'
-import { modelUses, resolveTaskLinks } from '../src/core/taskContext'
+import { appendConcept, ensureModelSection, parseModel, replaceConcept } from '../src/core/model'
+import { modelUses, parseSpecProposals, resolveTaskLinks } from '../src/core/taskContext'
 import { newProject } from './helpers'
 
 async function setup() {
@@ -94,5 +94,48 @@ describe('작성 흐름', () => {
     expect(feature.acs[0].behavior).toEqual({ action: '복원한다', model: { ref, domainId: version.id, name: '방 버전 스냅샷', path: ['방 설정', '방 버전과 적용'] } })
     expect(model.uses).toHaveLength(2)
     expect(linkedDesign.steps).toEqual([{ action: '스냅샷을 읽는다', operation: '읽기', model: { ref, domainId: version.id, name: '방 버전 스냅샷', path: ['방 설정', '방 버전과 적용'] } }])
+  })
+
+  it('모델 표의 한 줄을 고쳐도 관계 칸은 남고, 다른 모델과 이름이 겹치면 막는다', () => {
+    let content = ensureModelSection('# 도메인\n')
+    content = appendConcept(content, { name: '스냅샷', kind: 'Entity', behavior: '보관' })
+    content = appendConcept(content, { name: '이력', kind: 'Event' })
+    content = content.replace('| 이력 | Event |  |  |  |  |', '| 이력 | Event |  |  | 사용 [[스냅샷]] |  |')
+    const next = replaceConcept(content, '이력', { name: '복원 이력', kind: 'Event', behavior: '누가 **언제**\n복원했는지', code: ['RestoreLog'] })
+    const model = parseModel(next)
+    expect(model.map((c) => c.name)).toEqual(['스냅샷', '복원 이력'])
+    expect(model[1]).toEqual(expect.objectContaining({ behavior: '누가 **언제**<br>복원했는지', code: ['RestoreLog'], relations: [{ type: '사용', to: '스냅샷' }] }))
+    expect(() => replaceConcept(next, '복원 이력', { name: '스냅샷' })).toThrow(/이미 있는 모델/)
+    expect(() => replaceConcept(next, '없는 모델', { name: 'x' })).toThrow(/찾을 수 없습니다/)
+  })
+
+  it('실행 단계와 함께 구현 흐름 이름을 바꾼다', async () => {
+    const { ctx, spec } = await setup()
+    const design = await createDesign(ctx, spec.id, (await getSpec(ctx, spec.id)).features[0].id)
+    const saved = await saveDesignSteps(ctx, design.id, [{ action: '읽는다' }], '복원 흐름')
+    expect(saved.title).toBe('복원 흐름')
+    expect(saved.version).toBe(design.version)
+  })
+
+  it('응답의 orbit-spec 블록을 기능별 명세 변경안으로 읽는다', () => {
+    const text = [
+      '검수 결과입니다.',
+      '```orbit-spec RO-F01',
+      'AC1: 설정이 **선택한 버전**과 일치한다',
+      '이어지는 줄',
+      'AC3: 트리거도 복원한다',
+      '- 재시도해도 버전이 늘지 않는다',
+      '```',
+      '```orbit-spec RO-F02 (참고)',
+      '```',
+      '```js',
+      'AC1: 코드',
+      '```'
+    ].join('\n')
+    expect(parseSpecProposals(text)).toEqual([{ featureId: 'RO-F01', acs: [
+      { num: 1, text: '설정이 **선택한 버전**과 일치한다\n이어지는 줄' },
+      { num: 3, text: '트리거도 복원한다' },
+      { num: 0, text: '재시도해도 버전이 늘지 않는다' }
+    ] }])
   })
 })

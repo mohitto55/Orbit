@@ -7,6 +7,7 @@ import Dashboard from './pages/Dashboard'
 import Domains from './pages/Domains'
 import Reviews from './pages/Reviews'
 import Tasks from './pages/Tasks'
+import Author from './pages/Author'
 import Verification from './pages/Verification'
 import Drift from './pages/Drift'
 import KnowledgePage from './pages/Knowledge'
@@ -21,13 +22,14 @@ import { AccountsProvider, AccountStatus, useAccounts } from './AccountStatus'
 import { AgentAccounts } from './AgentAccounts'
 import { accountBlock, defaultAccountId, type AccountView, type AgentProvider } from '../../core/agentAccounts'
 
-export type Page = 'dashboard' | 'domains' | 'reviews' | 'tasks' | 'verification' | 'drift' | 'knowledge' | 'graph' | 'terminal' | 'automation' | 'accounts' | 'settings'
+export type Page = 'dashboard' | 'domains' | 'reviews' | 'tasks' | 'author' | 'verification' | 'drift' | 'knowledge' | 'graph' | 'terminal' | 'automation' | 'accounts' | 'settings'
 
 const NAV: { id: Page; label: string; group?: string; badge?: (d: DashboardData) => number }[] = [
   { id: 'dashboard', label: '대시보드', group: '작업' },
   { id: 'domains', label: '도메인' },
   { id: 'reviews', label: '변경 검토', badge: (d) => d.pendingReviews + d.pendingRequests },
   { id: 'tasks', label: '할 일', badge: (d) => d.inbox + d.dueTasks.length },
+  { id: 'author', label: '작성' },
   { id: 'verification', label: '테스트', group: '확인', badge: (d) => d.lastRun?.failed ?? 0 },
   { id: 'drift', label: '도메인 점검', badge: (d) => (d.driftDue ? d.pendingSessions : 0) },
   { id: 'knowledge', label: '지식', group: '자료' },
@@ -194,6 +196,7 @@ function Application() {
         <PageView visible={page === 'domains'}><Domains {...props} focus={page === 'domains' ? focus : undefined} /></PageView>
         <PageView visible={page === 'reviews'}><Reviews {...props} focus={page === 'reviews' ? focus : undefined} /></PageView>
         <PageView visible={page === 'tasks'}><Tasks {...props} focus={page === 'tasks' ? focus : undefined} /></PageView>
+          <PageView visible={page === 'author'}><Author {...props} focus={page === 'author' ? focus : undefined} /></PageView>
         <PageView visible={page === 'verification'}><Verification {...props} /></PageView>
         <PageView visible={page === 'drift'}><Drift {...props} /></PageView>
         <PageView visible={page === 'knowledge'}><KnowledgePage {...props} /></PageView>

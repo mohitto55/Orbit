@@ -39,6 +39,10 @@ export default function Tasks({ refreshKey, reloadBadges, focus, go }: PageProps
   const [editing, setEditing] = useState<Task | null>(null)
   const [creating, setCreating] = useState<{ inbox?: InboxItem; title?: string } | null>(null)
   const [detailId, setDetailId] = useState<string | null>(null)
+  // 다른 화면(작성)에서 'open:할 일 id'로 오면 그 할 일의 상세를 연다
+  useEffect(() => {
+    if (focus?.startsWith('open:')) { setDetailId(focus.slice(5)); reloadTasks() }
+  }, [focus])
 
   const refresh = () => {
     reloadInbox()
@@ -161,7 +165,7 @@ export default function Tasks({ refreshKey, reloadBadges, focus, go }: PageProps
   return (
     <div className="page">
       <h2>할 일</h2>
-      <AuthorGuide defaultOpen={!!tasks && tasks.length === 0} onNewTask={() => setCreating({ title: text })} go={go} />
+      <AuthorGuide defaultOpen={!!tasks && tasks.length === 0} go={go} />
       <div className="row">
         <input className="grow" value={text} onChange={(e) => setText(e.target.value)} placeholder="할 일 추가: 한 줄 쓰고 Enter (Ctrl+Shift+Space로 어디서나)" onKeyDown={(e) => e.key === 'Enter' && add()} />
         <button onClick={add}>Inbox에 추가</button>

@@ -86,13 +86,14 @@ async function loadDesign(file: string, folder: string | undefined): Promise<Des
  * 실행 단계만 바꾼다. 본문과 버전은 그대로 둔다.
  * 단계는 본문(설계 결정)을 고치지 않고 모델과 함수의 위치를 잇는 색인이라 변경 기록을 남기지 않는다.
  */
-export async function saveDesignSteps(ctx: Ctx, id: string, steps: DesignStep[]): Promise<Design> {
+export async function saveDesignSteps(ctx: Ctx, id: string, steps: DesignStep[], title?: string): Promise<Design> {
   const design = (await listDesigns(ctx)).find((d) => d.id === id)
   if (!design) throw new Error(`설계를 찾을 수 없습니다: ${id}`)
   const clean = cleanSteps(steps)
   const { data, content } = await readMd(design.file)
   const { steps: _old, ...rest } = data
-  await writeMd(design.file, clean.length ? { ...rest, steps: clean } : rest, content)
+  const name = title?.trim()
+  await writeMd(design.file, { ...rest, ...(name ? { title: name } : {}), ...(clean.length ? { steps: clean } : {}) }, content)
   return loadDesign(design.file, design.folder)
 }
 

@@ -131,6 +131,35 @@ export function resolveTaskLinks(links: string[], domains: Domain[], specs: Spec
   return out
 }
 
+/**
+ * 검수나 시작 응답에 담긴 명세 변경안.
+ * 응답 안의 코드 블록 ```orbit-spec 기능ID``` 한 개가 기능 하나의 바뀐 수용 기준 목록이다.
+ * 줄마다 `AC번호: 문장`(기존 수용 기준을 고침) 또는 `- 문장`, `+ 문장`(새 수용 기준)을 쓴다.
+ */
+export interface SpecProposal {
+  featureId: string
+  acs: { num: number; text: string }[]
+}
+
+export function parseSpecProposals(text: string): SpecProposal[] {
+  const out: SpecProposal[] = []
+  const re = /```orbit-spec[ \t]+([^\s`]+)[^\n]*\n([\s\S]*?)```/g
+  for (const m of text.matchAll(re)) {
+    const acs: { num: number; text: string }[] = []
+    for (const raw of m[2].split(/\r?\n/)) {
+      const line = raw.trim()
+      if (!line) continue
+      const numbered = line.match(/^AC(\d+)\s*[:：]\s*(.+)$/i)
+      const added = line.match(/^[-+*]\s+(.+)$/)
+      if (numbered) acs.push({ num: Number(numbered[1]), text: numbered[2].trim() })
+      else if (added) acs.push({ num: 0, text: added[1].trim() })
+      else if (acs.length) acs[acs.length - 1].text += '\n' + line
+    }
+    if (acs.length) out.push({ featureId: m[1].trim(), acs })
+  }
+  return out
+}
+
 export const TASK_ROLE_LABEL = { review: '검수', start: '시작' } as const
 
 /** 할 일 하나를 받을 수 있는 그래프 입력의 id. 없으면 버튼에 연결할 수 없다. */
@@ -152,13 +181,23 @@ export function finalResponse(state: RunState): { node: string; text: string; at
 }
 
 /** 자료 연결에서 고를 수 있는 값. 이름이나 ID로 찾고 links에는 id를 넣는다. */
-export function taskLinkOptions(domains: Domain[], specs: Spec[], designs: Design[]): { id: string; label: string; kind: string }[] {
-  const out: { id: string; label: string; kind: string }[] = []
-  for (const s of specs) for (const f of s.features) if (f.status !== '폐기') out.push({ id: f.id, label: `${f.name} (${domainPath(domains, s.domainId).join(' › ')})`, kind: '기능 명세' })
-  for (const d of domains) out.push({ id: d.id, label: domainPath(domains, d.id).join(' › '), kind: '도메인' })
+export interface LinkOption {
+  id: string
+  label: string
+  kind: string
+  /** 작성 화면에서 이 자료를 열 때 쓰는 값: 기능 ID, 도메인 ID, `도메인id/모델`, 설계 ID */
+  ref: string
+  /** 검색에 함께 쓰는 글 (담당 함수, 상세 동작 등) */
+  extra?: string
+}
+
+export function taskLinkOptions(domains: Domain[], specs: Spec[], designs: Design[]): LinkOption[] {
+  const out: LinkOption[] = []
+  for (const s of specs) for (const f of s.features) if (f.status !== '폐기') out.push({ id: f.id, ref: f.id, label: `${f.name} (${domainPath(domains, s.domainId).join(' › ')})`, kind: '기능 명세', extra: f.acs.map((a) => `${a.text} ${a.behavior?.action ?? ''}`).join(' ') })
+  for (const d of domains) out.push({ id: d.id, ref: d.id, label: domainPath(domains, d.id).join(' › '), kind: '도메인' })
   const names = new Map<string, number>()
   for (const d of domains) for (const c of d.model) names.set(c.name, (names.get(c.name) ?? 0) + 1)
-  for (const d of domains) for (const c of d.model) out.push({ id: names.get(c.name) === 1 ? c.name : `${d.id}/${c.name}`, label: [...domainPath(domains, d.id), c.name].join(' › '), kind: '모델' })
-  for (const d of designs) out.push({ id: d.id, label: d.system ? '시스템 공통 설계' : d.title, kind: '설계' })
+  for (const d of domains) for (const c of d.model) out.push({ id: names.get(c.name) === 1 ? c.name : `${d.id}/${c.name}`, ref: `${d.id}/${c.name}`, label: [...domainPath(domains, d.id), c.name].join(' › '), kind: '모델', extra: c.code.join(' ') })
+  for (const d of designs) out.push({ id: d.id, ref: d.id, label: d.system ? '시스템 공통 설계' : d.title, kind: '설계', extra: (d.steps ?? []).map((s) => `${s.action} ${s.handler ?? ''}`).join(' ') })
   return out
 }
