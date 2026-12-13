@@ -9,6 +9,7 @@ import { setChecklistChecked, type ChecklistItem } from '../checklistMarkdown'
 import { LiveMarkdownEditor } from '../LiveMarkdownEditor'
 import { RunButton, SourceRuns } from '../Automation'
 import { TaskDetail } from './TaskDetail'
+import { AuthorGuide } from '../Authoring'
 
 const PRIO_RANK: Record<string, number> = { 높음: 0, 보통: 1, 낮음: 2 }
 const isClosed = (t: Task) => t.status === '완료' || t.status === '취소'
@@ -160,6 +161,7 @@ export default function Tasks({ refreshKey, reloadBadges, focus, go }: PageProps
   return (
     <div className="page">
       <h2>할 일</h2>
+      <AuthorGuide defaultOpen={!!tasks && tasks.length === 0} onNewTask={() => setCreating({ title: text })} go={go} />
       <div className="row">
         <input className="grow" value={text} onChange={(e) => setText(e.target.value)} placeholder="할 일 추가: 한 줄 쓰고 Enter (Ctrl+Shift+Space로 어디서나)" onKeyDown={(e) => e.key === 'Enter' && add()} />
         <button onClick={add}>Inbox에 추가</button>

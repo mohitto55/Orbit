@@ -3,13 +3,70 @@ import type { Domain } from './domain'
 import type { Spec } from './spec'
 import type { Design } from './design'
 
+/** 상세 동작이나 실행 단계가 가리키는 모델. 찾지 못하면 path가 비고 ref만 남는다. */
+export interface ModelRefView {
+  ref: string
+  domainId?: string
+  name: string
+  path: string[]
+}
+
+export interface LinkedBehavior {
+  condition?: string
+  actor?: string
+  action?: string
+  result?: string
+  model?: ModelRefView
+}
+
+export interface LinkedStep {
+  action: string
+  handler?: string
+  operation?: string
+  model?: ModelRefView
+}
+
+/** 모델을 참조하는 상세 동작과 실행 단계 (모델에서 기능과 구현으로 돌아가는 역링크) */
+export interface ModelUse {
+  kind: 'behavior' | 'step'
+  domainId: string
+  /** 기능 ID 또는 설계 ID */
+  ownerId: string
+  ownerName: string
+  /** 상세 동작이면 AC ID, 실행 단계면 'N단계' */
+  at: string
+  text: string
+}
+
 /** 할 일 상세의 연결 문서 한 장. 할 일의 links 값 하나가 한 장이 된다. */
 export type LinkedDoc =
-  | { kind: 'feature'; link: string; specId: string; domainId: string; path: string[]; featureId: string; name: string; purpose: string; status: string; acs: { id: string; text: string }[]; focusAc?: string; designs: { id: string; title: string }[] }
+  | { kind: 'feature'; link: string; specId: string; domainId: string; path: string[]; featureId: string; name: string; purpose: string; status: string; acs: { id: string; text: string; behavior?: LinkedBehavior }[]; focusAc?: string; designs: { id: string; title: string }[] }
   | { kind: 'domain'; link: string; domainId: string; path: string[]; role: string; models: string[] }
-  | { kind: 'model'; link: string; domainId: string; path: string[]; name: string; conceptKind: string; behavior: string; code: string[] }
-  | { kind: 'design'; link: string; designId: string; domainId?: string; path: string[]; title: string; summary: string }
+  | { kind: 'model'; link: string; domainId: string; path: string[]; name: string; conceptKind: string; behavior: string; code: string[]; uses: ModelUse[] }
+  | { kind: 'design'; link: string; designId: string; domainId?: string; path: string[]; title: string; summary: string; steps: LinkedStep[] }
   | { kind: 'missing'; link: string }
+
+/** `도메인id/개념 이름`을 소유 경로와 함께 읽는다 */
+export function resolveModelRef(domains: Domain[], ref: string | undefined): ModelRefView | undefined {
+  if (!ref) return undefined
+  const at = ref.indexOf('/')
+  const domainId = at > 0 ? ref.slice(0, at) : '', name = at > 0 ? ref.slice(at + 1) : ref
+  const domain = domains.find((d) => d.id === domainId && d.model.some((c) => c.name === name))
+  return domain ? { ref, domainId: domain.id, name, path: domainPath(domains, domain.id) } : { ref, name, path: [] }
+}
+
+export function modelUses(ref: string, specs: Spec[], designs: Design[], domains: Domain[]): ModelUse[] {
+  const out: ModelUse[] = []
+  for (const s of specs) for (const f of s.features) for (const a of f.acs) {
+    if (a.behavior?.model === ref) out.push({ kind: 'behavior', domainId: s.domainId, ownerId: f.id, ownerName: f.name, at: a.id, text: a.behavior.action || a.text })
+  }
+  for (const d of designs) (d.steps ?? []).forEach((step, i) => {
+    if (step.model !== ref) return
+    const domainId = domains.find((x) => x.folder === d.folder)?.id
+    if (domainId) out.push({ kind: 'step', domainId, ownerId: d.id, ownerName: d.title, at: `${i + 1}단계`, text: step.action })
+  })
+  return out
+}
 
 function domainPath(domains: Domain[], id: string): string[] {
   const byId = new Map(domains.map((d) => [d.id, d]))
@@ -48,7 +105,7 @@ export function resolveTaskLinks(links: string[], domains: Domain[], specs: Spec
       for (const feature of spec.features) {
         const ac = feature.acs.find((a) => a.id === link)
         if (feature.id !== link && !ac) continue
-        found = { kind: 'feature', link, specId: spec.id, domainId: spec.domainId, path: domainPath(domains, spec.domainId), featureId: feature.id, name: feature.name, purpose: feature.purpose, status: feature.status, acs: feature.acs.map((a) => ({ id: a.id, text: a.text })), focusAc: ac?.id, designs: designsFor(feature.id) }
+        found = { kind: 'feature', link, specId: spec.id, domainId: spec.domainId, path: domainPath(domains, spec.domainId), featureId: feature.id, name: feature.name, purpose: feature.purpose, status: feature.status, acs: feature.acs.map((a) => ({ id: a.id, text: a.text, ...(a.behavior ? { behavior: { ...a.behavior, model: resolveModelRef(domains, a.behavior.model) } } : {}) })), focusAc: ac?.id, designs: designsFor(feature.id) }
         break
       }
       if (found) break
@@ -58,7 +115,7 @@ export function resolveTaskLinks(links: string[], domains: Domain[], specs: Spec
     const design = !found && designs.find((d) => d.id === link)
     if (design) {
       const owner = domains.find((d) => d.folder === design.folder)
-      found = { kind: 'design', link, designId: design.id, domainId: owner?.id, path: owner ? domainPath(domains, owner.id) : [], title: design.system ? '시스템 공통 설계' : design.title, summary: firstParagraph(design.content) }
+      found = { kind: 'design', link, designId: design.id, domainId: owner?.id, path: owner ? domainPath(domains, owner.id) : [], title: design.system ? '시스템 공통 설계' : design.title, summary: firstParagraph(design.content), steps: (design.steps ?? []).map((s) => ({ ...s, model: resolveModelRef(domains, s.model) })) }
     }
     if (!found) {
       const slash = link.lastIndexOf('/')
@@ -66,7 +123,7 @@ export function resolveTaskLinks(links: string[], domains: Domain[], specs: Spec
       const matches = concepts.filter(({ domain: d, concept: c }) => c.name === name && (!scope || d.id === scope || d.title === scope))
       if (matches.length === 1) {
         const { domain: d, concept: c } = matches[0]
-        found = { kind: 'model', link, domainId: d.id, path: [...domainPath(domains, d.id), c.name], name: c.name, conceptKind: c.kind, behavior: c.behavior, code: c.code }
+        found = { kind: 'model', link, domainId: d.id, path: [...domainPath(domains, d.id), c.name], name: c.name, conceptKind: c.kind, behavior: c.behavior, code: c.code, uses: modelUses(`${d.id}/${c.name}`, specs, designs, domains) }
       }
     }
     out.push(found ?? { kind: 'missing', link })

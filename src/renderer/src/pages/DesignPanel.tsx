@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { api } from '../api'
-import type { Design } from '../types'
+import type { Design, DesignStep, Domain } from '../types'
 import { Badge, Empty, askChange, errorToast, toast, useLoad } from '../ui'
 import { History } from './Domains'
 import { LiveMarkdownEditor } from '../LiveMarkdownEditor'
+import { MarkdownHelp, ModelPicker } from '../Authoring'
 
 type DesignWithStale = Design & { stale: { id: string; summary: string; target: string }[] }
 
@@ -43,8 +44,7 @@ export default function DesignPanel({ folder, system, refreshKey, onChanged }: {
           ))}
         </div>
       )}
-      {design && <DesignEditor key={design.id + design.version} design={design} onSaved={() => { reload(); onChanged() }} />}
-    </div>
+      {design && <DesignEditor key={design.id + design.version} design={design} onSaved={() => { reload(); onChanged() }} />}    </div>
   )
 }
 
@@ -104,6 +104,8 @@ function DesignEditor({ design, onSaved }: { design: DesignWithStale; onSaved: (
         <History target={design.id} />
       ) : (
         <>
+          {!design.system && <StepsEditor design={design} onSaved={onSaved} />}
+          <MarkdownHelp />
           <LiveMarkdownEditor label="설계 본문" value={content} onChange={setContent} documentPath={design.file} onAttachmentBusyChange={setAttaching} />
           <div className="row end">
             <button className="primary" disabled={content === design.content || attaching} onClick={save}>
@@ -113,5 +115,90 @@ function DesignEditor({ design, onSaved }: { design: DesignWithStale; onSaved: (
         </>
       )}
     </div>
+  )
+}
+
+const emptyStep = (): DesignStep => ({ action: '' })
+
+/**
+ * 실행 단계: 실제 실행 순서대로 단계를 적고, 각 단계에서 읽거나 바꾸는 모델과 담당 함수를 잇는다.
+ * 모델이 없으면 그 자리에서 만들어 바로 잇는다. 본문과 따로 저장하며 설계 버전은 그대로다.
+ */
+function StepsEditor({ design, onSaved }: { design: DesignWithStale; onSaved: () => void }) {
+  const saved = design.steps ?? []
+  const [steps, setSteps] = useState<DesignStep[]>(saved.length ? saved : [emptyStep()])
+  const [domains, reloadDomains] = useLoad(() => api.listDomains() as Promise<Domain[]>, [])
+  const savedKey = JSON.stringify(saved)
+  useEffect(() => setSteps(saved.length ? saved : [emptyStep()]), [savedKey])
+  const clean = steps.filter((s) => s.action.trim())
+  const dirty = JSON.stringify(clean.map((s) => ({ ...s, action: s.action.trim() }))) !== savedKey
+  const owner = (domains ?? []).find((d) => d.folder === design.folder)
+  const set = (i: number, patch: Partial<DesignStep>) => setSteps((all) => all.map((s, j) => {
+    if (j !== i) return s
+    const next = { ...s, ...patch }
+    for (const key of ['handler', 'model', 'operation'] as const) if (!next[key]) delete next[key]
+    return next
+  }))
+  const save = async () => {
+    try {
+      await api.saveDesignSteps(design.id, clean)
+      toast('실행 단계를 저장했습니다')
+      onSaved()
+    } catch (e) {
+      errorToast(e)
+    }
+  }
+  return (
+    <section className="design-steps" aria-label="실행 단계">
+      <div className="row between">
+        <h4>실행 단계</h4>
+        <span className="small muted">예: 1단계 <code>restore_version()</code>이 방 버전 스냅샷을 읽음, 2단계 방 설정에 적용해 변경</span>
+      </div>
+      <ol className="steps">
+        {steps.map((s, i) => (
+          <li key={i} className="step" data-step={i + 1}>
+            <div className="step-grid">
+              <label className="behavior-field wide">
+                <span>{i + 1}단계에서 하는 일</span>
+                <input value={s.action} placeholder="예: 선택한 스냅샷을 읽는다" onChange={(e) => set(i, { action: e.target.value })} />
+              </label>
+              <label className="behavior-field">
+                <span>담당 함수 (선택 사항)</span>
+                <input className="mono" value={s.handler ?? ''} placeholder="예: RoomConfigService.restore_version()" onChange={(e) => set(i, { handler: e.target.value })} />
+              </label>
+              <label className="behavior-field">
+                <span>모델 사용 방식</span>
+                <select value={s.operation ?? ''} onChange={(e) => set(i, { operation: e.target.value as DesignStep['operation'] })}>
+                  <option value="">선택 사항</option>
+                  <option>읽기</option>
+                  <option>저장</option>
+                  <option>변경</option>
+                </select>
+              </label>
+              <div className="behavior-field wide">
+                <span>이 단계의 모델</span>
+                <ModelPicker
+                  domains={domains ?? []}
+                  label={`${i + 1}단계의 모델`}
+                  value={s.model}
+                  defaultDomainId={owner?.id}
+                  onChange={(model) => set(i, { model })}
+                  onCreated={reloadDomains}
+                />
+              </div>
+            </div>
+            {steps.length > 1 && (
+              <button type="button" className="link small" onClick={() => setSteps((all) => all.filter((_, j) => j !== i))}>
+                단계 삭제
+              </button>
+            )}
+          </li>
+        ))}
+      </ol>
+      <div className="row between">
+        <button type="button" className="small ghost" onClick={() => setSteps((all) => [...all, emptyStep()])}>+ 구현 단계</button>
+        <button className="primary small" disabled={!dirty} onClick={save}>단계 저장</button>
+      </div>
+    </section>
   )
 }

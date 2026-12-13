@@ -1,0 +1,98 @@
+import { describe, expect, it } from 'vitest'
+import { createDomain, listDomains, saveDomain } from '../src/core/domain'
+import { addFeature, createSpec, getSpec, saveFeatures } from '../src/core/spec'
+import { createDesign, listDesigns, saveDesignSteps } from '../src/core/design'
+import { appendConcept, ensureModelSection, parseModel } from '../src/core/model'
+import { modelUses, resolveTaskLinks } from '../src/core/taskContext'
+import { newProject } from './helpers'
+
+async function setup() {
+  const ctx = await newProject()
+  const room = await createDomain(ctx, { title: '방 설정', folder: 'room' })
+  const version = await createDomain(ctx, { title: '방 버전과 적용', folder: 'room-version', parent: room.id })
+  const content = appendConcept(version.content, { name: '방 버전 스냅샷', kind: 'Entity', behavior: '설정, 프롬프트, 트리거를 **함께** 보관한다\n바꾸지 않는다', code: ['RoomSnapshot'] })
+  await saveDomain(ctx, version.id, { content }, { size: 'minor', summary: '모델 추가' })
+  const spec = await createSpec(ctx, room.id)
+  await addFeature(ctx, spec.id, { name: '이전 방 버전 복원' })
+  return { ctx, room, version, spec }
+}
+
+describe('작성 흐름', () => {
+  it('모델 표에 개념 한 줄을 넣고, 같은 이름은 막는다', async () => {
+    const { ctx, version } = await setup()
+    const d = (await listDomains(ctx)).find((x) => x.id === version.id)!
+    expect(d.model).toEqual([expect.objectContaining({ name: '방 버전 스냅샷', kind: 'Entity', code: ['RoomSnapshot'] })])
+    expect(d.model[0].behavior).toBe('설정, 프롬프트, 트리거를 **함께** 보관한다<br>바꾸지 않는다')
+    expect(() => appendConcept(d.content, { name: '방 버전 스냅샷' })).toThrow(/이미 있는 모델/)
+    const more = appendConcept(d.content, { name: '복원 이력', kind: 'Event', behavior: 'a | b' })
+    expect(parseModel(more).map((c) => [c.name, c.behavior])).toEqual([['방 버전 스냅샷', '설정, 프롬프트, 트리거를 **함께** 보관한다<br>바꾸지 않는다'], ['복원 이력', 'a | b']])
+  })
+
+  it('모델 섹션만 있고 표가 없어도 표를 만들어 넣는다', () => {
+    const content = ensureModelSection('# 도메인\n\n역할\n').replace(/\| 개념[\s\S]*$/, '')
+    expect(parseModel(appendConcept(content, { name: '턴' })).map((c) => c.name)).toEqual(['턴'])
+  })
+
+  it('수용 기준마다 상세 동작(언제, 누가, 무엇을, 결과, 모델)을 저장하고 다시 읽는다', async () => {
+    const { ctx, spec, version } = await setup()
+    const s = await getSpec(ctx, spec.id)
+    const f = s.features[0]
+    const ref = `${version.id}/방 버전 스냅샷`
+    await saveFeatures(ctx, spec.id, [{ ...f, acs: [
+      { id: 'draft-1', num: 0, text: '설정이 **선택한 버전**과 일치한다\n`restore_version()` 호출 뒤 확인', behavior: { condition: '저장된 버전이 있을 때', actor: '방 관리자', action: '선택한 버전을 복원한다', result: '현재 방에 적용된다', model: ref } },
+      { id: 'draft-2', num: 0, text: '재시도해도 버전이 늘지 않는다', behavior: { condition: '  ', actor: '' } }
+    ] }])
+    const again = await getSpec(ctx, spec.id)
+    const acs = again.features[0].acs
+    expect(acs.map((a) => a.id)).toEqual(['RO-F01-AC1', 'RO-F01-AC2'])
+    expect(acs[0].text).toBe('설정이 **선택한 버전**과 일치한다\n`restore_version()` 호출 뒤 확인')
+    expect(acs[0].behavior).toEqual({ condition: '저장된 버전이 있을 때', actor: '방 관리자', action: '선택한 버전을 복원한다', result: '현재 방에 적용된다', model: ref })
+    // 빈 칸만 있는 동작은 저장하지 않는다
+    expect(acs[1].behavior).toBeUndefined()
+
+    // 다른 행을 추가해 표를 다시 써도 상세 동작은 남는다
+    await addFeature(ctx, spec.id, { name: '복원 취소' })
+    expect((await getSpec(ctx, spec.id)).features[0].acs[0].behavior?.model).toBe(ref)
+  })
+
+  it('세부 구현의 실행 단계를 본문과 버전을 바꾸지 않고 저장한다', async () => {
+    const { ctx, spec, version } = await setup()
+    const design = await createDesign(ctx, spec.id, (await getSpec(ctx, spec.id)).features[0].id)
+    const ref = `${version.id}/방 버전 스냅샷`
+    const saved = await saveDesignSteps(ctx, design.id, [
+      { action: '선택한 스냅샷을 읽는다', model: ref, operation: '읽기', handler: 'RoomConfigService.restore_version()' },
+      { action: '   ' },
+      { action: '복원 결과를 기록한다', operation: '잘못된 값' as any }
+    ])
+    expect(saved.version).toBe(design.version)
+    expect(saved.content).toBe(design.content)
+    const loaded = (await listDesigns(ctx)).find((d) => d.id === design.id)!
+    expect(loaded.steps).toEqual([
+      { action: '선택한 스냅샷을 읽는다', handler: 'RoomConfigService.restore_version()', model: ref, operation: '읽기' },
+      { action: '복원 결과를 기록한다' }
+    ])
+  })
+
+  it('모델에서 그 모델을 참조하는 상세 동작과 실행 단계로 돌아가고, 할 일 연결 문서에 보인다', async () => {
+    const { ctx, spec, version, room } = await setup()
+    const ref = `${version.id}/방 버전 스냅샷`
+    const f = (await getSpec(ctx, spec.id)).features[0]
+    await saveFeatures(ctx, spec.id, [{ ...f, acs: [{ id: 'd', num: 0, text: '일치한다', behavior: { action: '복원한다', model: ref } }] }])
+    const design = await createDesign(ctx, spec.id, f.id)
+    await saveDesignSteps(ctx, design.id, [{ action: '스냅샷을 읽는다', model: ref, operation: '읽기' }])
+
+    const domains = await listDomains(ctx)
+    const specs = [await getSpec(ctx, spec.id)]
+    const designs = await listDesigns(ctx)
+    expect(modelUses(ref, specs, designs, domains)).toEqual([
+      { kind: 'behavior', domainId: room.id, ownerId: f.id, ownerName: '이전 방 버전 복원', at: `${f.id}-AC1`, text: '복원한다' },
+      { kind: 'step', domainId: room.id, ownerId: design.id, ownerName: design.title, at: '1단계', text: '스냅샷을 읽는다' }
+    ])
+
+    const [feature, model, linkedDesign] = resolveTaskLinks([f.id, ref, design.id], domains, specs, designs)
+    if (feature.kind !== 'feature' || model.kind !== 'model' || linkedDesign.kind !== 'design') throw new Error('종류가 다릅니다')
+    expect(feature.acs[0].behavior).toEqual({ action: '복원한다', model: { ref, domainId: version.id, name: '방 버전 스냅샷', path: ['방 설정', '방 버전과 적용'] } })
+    expect(model.uses).toHaveLength(2)
+    expect(linkedDesign.steps).toEqual([{ action: '스냅샷을 읽는다', operation: '읽기', model: { ref, domainId: version.id, name: '방 버전 스냅샷', path: ['방 설정', '방 버전과 적용'] } }])
+  })
+})

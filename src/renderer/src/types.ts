@@ -1,6 +1,6 @@
 export type { Domain, SubdomainType } from '../../core/domain'
-export type { Spec, Feature, AC, FeatureStatus } from '../../core/spec'
-export type { Design } from '../../core/design'
+export type { Spec, Feature, AC, FeatureStatus, Behavior } from '../../core/spec'
+export type { Design, DesignStep } from '../../core/design'
 export type { ChangeSet, ChangeInput, ChangeSize } from '../../core/changes'
 export type { Review, ReviewItem, Decision } from '../../core/impact'
 export type { Task, InboxItem, TaskType, Horizon, TaskStatus, Priority } from '../../core/task'

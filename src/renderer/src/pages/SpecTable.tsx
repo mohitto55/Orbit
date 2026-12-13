@@ -6,6 +6,9 @@ import { History } from './Domains'
 import { RunButton, SourceRuns } from '../Automation'
 import { matchesSearch } from '../SourcePicker'
 import { EmojiPicker } from '../EmojiPicker'
+import { LiveMarkdownEditor } from '../LiveMarkdownEditor'
+import { MarkdownHelp, ModelPicker } from '../Authoring'
+import type { AC, Behavior } from '../types'
 
 type OrderItem = { featureId: string; acId?: string }
 type DropTarget = OrderItem & { position: 'before' | 'after' }
@@ -24,7 +27,8 @@ export default function SpecTable({ domain, refreshKey, onChanged }: { domain: D
   const spec = specs?.find((s) => s.domainId === domain.id)
   const [status, reloadStatus] = useLoad(() => (spec ? api.specStatus(spec.id) : Promise.resolve(null)), [spec?.id, spec?.version, refreshKey])
   const [designs] = useLoad(() => api.listDesigns(), [refreshKey])
-  const [domains] = useLoad(() => api.listDomains(), [refreshKey])
+  const [domains, reloadDomains] = useLoad(() => api.listDomains(), [refreshKey])
+  const [opened, setOpened] = useState<string[]>([])
   const [rows, setRows] = useState<Feature[]>([])
   const [picking, setPicking] = useState<number | null>(null)
   const [newName, setNewName] = useState('')
@@ -210,6 +214,7 @@ export default function SpecTable({ domain, refreshKey, onChanged }: { domain: D
         <History target={spec.id} />
       ) : (
         <>
+          <MarkdownHelp />
           <div className="row">
             <input type="search" aria-label="명세 내 기능 검색" placeholder="기능명·ID·목적·수용 기준 검색" value={query} onChange={(e) => setQuery(e.target.value)} />
             <span className="small muted" role="status">{visible.length} / {rows.length}개</span>
@@ -231,7 +236,7 @@ export default function SpecTable({ domain, refreshKey, onChanged }: { domain: D
             <tbody>
               {visible.map(({ f, i }) => {
                 const design = ownDesigns.find((d) => d.basedOn.some((b) => b.feature === f.id))
-                return (
+                return [
                   <tr key={f.id} data-feature-id={f.id} className={`${f.status === '폐기' ? 'dim' : ''}${dropClass({ featureId: f.id })}`} {...dropProps({ featureId: f.id })}>
                     <td><input type="checkbox" aria-label={`${f.name} 실행 대상 선택`} checked={selected.includes(f.id)} onChange={(e) => setSelected(e.target.checked ? [...selected, f.id] : selected.filter((id) => id !== f.id))} /></td>
                     <td className="mono small"><div className="spec-row-id">
@@ -250,6 +255,15 @@ export default function SpecTable({ domain, refreshKey, onChanged }: { domain: D
                           onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()}
                         />
                       </div>
+                      <button
+                        type="button"
+                        className="link small spec-behaviors-toggle"
+                        aria-expanded={opened.includes(f.id)}
+                        aria-controls={`behaviors-${f.id}`}
+                        onClick={() => setOpened((o) => (o.includes(f.id) ? o.filter((x) => x !== f.id) : [...o, f.id]))}
+                      >
+                        {opened.includes(f.id) ? '상세 동작 접기' : `상세 동작 ${f.acs.length}개 펼치기`}
+                      </button>
                     </td>
                     <td>
                       <textarea rows={1} className="autogrow" value={f.purpose} onChange={(e) => update(i, { purpose: e.target.value })} />
@@ -320,8 +334,23 @@ export default function SpecTable({ domain, refreshKey, onChanged }: { domain: D
                         </button>
                       )}
                     </td>
-                  </tr>
-                )
+                  </tr>,
+                  opened.includes(f.id) && (
+                    <tr key={`${f.id}-behaviors`} className="spec-behaviors-row">
+                      <td colSpan={showUses ? 8 : 7} id={`behaviors-${f.id}`}>
+                        <BehaviorPanel
+                          feature={f}
+                          domains={domains ?? []}
+                          domainId={domain.id}
+                          documentPath={spec.file}
+                          onChange={(acs) => update(i, { acs })}
+                          onAdd={() => update(i, { acs: [...f.acs, { id: `draft-ac-${++nextDraftAc.current}`, num: 0, text: '' }] })}
+                          onModelCreated={() => { reloadDomains(); onChanged() }}
+                        />
+                      </td>
+                    </tr>
+                  )
+                ]
               })}
             </tbody>
           </table>
@@ -401,5 +430,74 @@ function RulePicker({ ruleSpecs, domains, value, onClose, onPick }: { ruleSpecs:
         </button>
       </div>
     </Modal>
+  )
+}
+
+/**
+ * 상세 동작: 수용 기준 하나를 언제, 누가, 무엇을 하면, 어떤 결과가 생기는지로 풀어 쓴다.
+ * 수용 기준 문장은 표의 같은 칸과 이어져 있고, 동작에서 읽거나 바꾸는 모델을 고를 수 있다.
+ */
+function BehaviorPanel({ feature, domains, domainId, documentPath, onChange, onAdd, onModelCreated }: {
+  feature: Feature
+  domains: Domain[]
+  domainId: string
+  documentPath: string
+  onChange: (acs: AC[]) => void
+  onAdd: () => void
+  onModelCreated: () => void
+}) {
+  const set = (k: number, patch: Partial<Behavior>) =>
+    onChange(feature.acs.map((a, m) => {
+      if (m !== k) return a
+      const merged: Behavior = { ...a.behavior, ...patch }
+      for (const key of Object.keys(merged) as (keyof Behavior)[]) if (!merged[key]) delete merged[key]
+      const { behavior: _old, ...rest } = a
+      return Object.keys(merged).length ? { ...rest, behavior: merged } : rest
+    }))
+  const setText = (k: number, text: string) => onChange(feature.acs.map((a, m) => (m === k ? { ...a, text } : a)))
+  const fields: [keyof Behavior, string, string][] = [
+    ['condition', '언제', '저장된 버전이 있을 때'],
+    ['actor', '누가', '방 관리자'],
+    ['action', '무엇을 하면', '목록에서 이전 버전을 선택해 복원한다'],
+    ['result', '어떤 결과가 생기나요', '선택한 설정이 현재 방에 적용된다']
+  ]
+  return (
+    <div className="behaviors" aria-label={`${feature.name} 상세 동작`}>
+      <p className="small muted">
+        각 동작은 언제, 누가, 무엇을 하면, 어떤 결과가 생기는지와 수용 기준으로 씁니다. 수용 기준은 한 동작에 하나씩 적어 검수 때 하나씩 확인합니다.
+      </p>
+      {feature.acs.length === 0 && <p className="small muted">아직 상세 동작이 없습니다. 아래 버튼으로 추가하세요.</p>}
+      {feature.acs.map((a, k) => (
+        <fieldset key={a.id} className="behavior" data-behavior-id={a.id}>
+          <legend>
+            상세 동작 {k + 1} <span className="mono small muted">AC{a.num || '+'}</span>
+          </legend>
+          <div className="behavior-grid">
+            {fields.map(([key, label, example]) => (
+              <label key={key} className="behavior-field">
+                <span>{label}</span>
+                <input value={a.behavior?.[key] ?? ''} placeholder={`예: ${example}`} onChange={(e) => set(k, { [key]: e.target.value })} />
+              </label>
+            ))}
+            <div className="behavior-field wide">
+              <LiveMarkdownEditor label="수용 기준" value={a.text} onChange={(v) => setText(k, v)} documentPath={documentPath} />
+            </div>
+            <div className="behavior-field wide">
+              <span>이 동작에서 참조하는 모델</span>
+              <ModelPicker
+                domains={domains}
+                label={`상세 동작 ${k + 1}에서 참조하는 모델`}
+                value={a.behavior?.model}
+                defaultDomainId={domainId}
+                onChange={(model) => set(k, { model })}
+                onCreated={onModelCreated}
+              />
+            </div>
+          </div>
+        </fieldset>
+      ))}
+      <button type="button" className="small ghost" onClick={onAdd}>+ 상세 동작</button>
+      <p className="small muted">고친 내용은 아래 표 저장을 눌러야 명세에 남습니다.</p>
+    </div>
   )
 }

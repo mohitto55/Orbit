@@ -108,6 +108,44 @@ export function ensureModelSection(content: string): string {
   return [...lines.slice(0, at), ...block, ...lines.slice(at)].join('\n')
 }
 
+export interface NewConcept {
+  name: string
+  kind?: string
+  behavior?: string
+  invariants?: string
+  code?: string[]
+}
+
+const modelCell = (s: string | undefined) => (s ?? '').trim().replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>')
+
+/** 모델 표 맨 아래에 개념 한 줄을 넣는다. 모델 섹션이 없으면 먼저 만든다. 같은 이름이 있으면 오류. */
+export function appendConcept(content: string, input: NewConcept): string {
+  const name = input.name.trim().replace(/\r?\n/g, ' ')
+  if (!name) throw new Error('모델 이름을 입력하세요')
+  if (parseModel(content).some((c) => c.name === name)) throw new Error(`이 도메인에 이미 있는 모델입니다: ${name}`)
+  const withSection = ensureModelSection(content)
+  const range = modelSectionRange(withSection)!
+  const lines = withSection.split('\n')
+  let header = -1
+  for (let i = range.start + 1; i < range.end; i++) {
+    if (lines[i].trim().startsWith('|') && splitRow(lines[i])[0] === '개념') { header = i; break }
+  }
+  const code = (input.code ?? []).map((c) => c.trim()).filter(Boolean).map((c) => `\`${c.replace(/`/g, '')}\``).join(', ')
+  const values: Record<string, string> = { 개념: modelCell(name), 종류: modelCell(input.kind), '상태·행위': modelCell(input.behavior), 불변식: modelCell(input.invariants), 관계: '', 코드: code }
+  if (header < 0) {
+    // 모델 섹션은 있는데 표가 없다: 섹션 끝에 표를 새로 만든다
+    let at = range.end
+    while (at > range.start + 1 && !lines[at - 1].trim()) at--
+    const table = ['', `| ${MODEL_HEADER.join(' | ')} |`, `|${MODEL_HEADER.map(() => '---').join('|')}|`, `| ${MODEL_HEADER.map((h) => values[h]).join(' | ')} |`]
+    return [...lines.slice(0, at), ...table, ...lines.slice(at)].join('\n')
+  }
+  const cols = splitRow(lines[header])
+  let end = header + 2
+  while (end < lines.length && lines[end].trim().startsWith('|')) end++
+  const row = `| ${cols.map((h) => values[h] ?? '').join(' | ')} |`
+  return [...lines.slice(0, end), row, ...lines.slice(end)].join('\n')
+}
+
 export interface ConceptRef {
   domainId: string
   name: string

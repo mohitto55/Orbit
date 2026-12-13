@@ -3,6 +3,8 @@ import type { PageProps } from '../App'
 import type { Domain } from '../types'
 import { Badge, Empty, errorToast, toast, useLoad } from '../ui'
 import { MdContent } from '../Markdown'
+import { useState } from 'react'
+import { ModelPath, NewModelModal, domainPath, modelUses } from '../Authoring'
 
 /**
  * 도메인 모델 보기: 이 도메인이 소유한 개념의 상태·행위·불변식과 관계, 코드 위치 확인.
@@ -11,6 +13,10 @@ import { MdContent } from '../Markdown'
 export default function ModelPanel({ domain, domains, refreshKey, go, onEdit, onSaved }: { domain: Domain; domains: Domain[]; refreshKey: number; go: PageProps['go']; onEdit: () => void; onSaved: () => void }) {
   const [anchors] = useLoad(() => api.checkAnchors(domain.id), [domain.id, domain.version, refreshKey])
   const hasSection = /^## 모델\s*$/m.test(domain.content)
+  const [specs] = useLoad(() => api.listSpecs(), [refreshKey, domain.version])
+  const [designs] = useLoad(() => api.listDesigns(), [refreshKey, domain.version])
+  const [adding, setAdding] = useState(false)
+  const path = domainPath(domains, domain.id)
 
   // 다른 도메인의 개념 중 이 도메인 개념을 가리키는 것 (들어오는 관계)
   const incoming = domains
@@ -47,30 +53,44 @@ export default function ModelPanel({ domain, domains, refreshKey, go, onEdit, on
     <div className="model-panel">
       <div className="row between">
         <div className="muted small">개념이 가진 상태·행위·불변식과 관계. 응용 서비스의 호출 순서는 여기 적지 않고 설계에 적는다.</div>
-        {hasSection ? (
-          <button className="small ghost" onClick={onEdit}>
-            표 고치기
+        <div className="row">
+          {hasSection && (
+            <button className="small ghost" onClick={onEdit}>
+              표 고치기
+            </button>
+          )}
+          <button className="small primary" onClick={() => setAdding(true)}>
+            + 모델
           </button>
-        ) : (
-          <button className="small primary" onClick={addSection}>
-            모델 표 추가
-          </button>
-        )}
+        </div>
       </div>
+      {adding && (
+        <NewModelModal
+          domains={domains}
+          defaultDomainId={domain.id}
+          onClose={() => setAdding(false)}
+          onCreated={() => { setAdding(false); onSaved() }}
+        />
+      )}
       {domain.model.length === 0 ? (
         <Empty>
-          {hasSection ? '모델 표가 비어 있습니다.' : '이 도메인 문서에는 모델 표가 없습니다.'} 표 형식:{' '}
-          <code>| 개념 | 종류 | 상태·행위 | 불변식 | 관계 | 코드 |</code>. 관계는 <code>사용 [[개념]]</code>, 다른 도메인이면 <code>[[도메인/개념]]</code>, 코드는 <code>`BaseRoom`</code>
+          {hasSection ? '모델 표가 비어 있습니다.' : '이 도메인 문서에는 모델 표가 없습니다.'} 위의 <b>+ 모델</b>로 이름과 책임을 적어 추가하세요.{' '}
+          {!hasSection && <button className="link small" onClick={addSection}>빈 모델 표만 넣기</button>}
         </Empty>
       ) : (
         <div className="concepts">
           {domain.model.map((c) => {
             const hits = (anchors ?? []).filter((a) => a.concept === c.name)
+            const uses = modelUses(`${domain.id}/${c.name}`, specs ?? [], designs ?? [], domains)
             return (
-              <div key={c.name} className="concept">
+              <div key={c.name} className="concept" data-concept={c.name}>
                 <div className="row between">
                   <b>{c.name}</b>
                   {c.kind && <Badge>{c.kind}</Badge>}
+                </div>
+                <div className="concept-row">
+                  <span className="muted small">소유 경로</span>
+                  <span className="small"><ModelPath path={path} name={c.name} /></span>
                 </div>
                 {c.behavior && (
                   <div className="concept-row">
@@ -118,6 +138,23 @@ export default function ModelPanel({ domain, domains, refreshKey, go, onEdit, on
                     </div>
                   </div>
                 )}
+                <div className="concept-row">
+                  <span className="muted small">참조하는 곳</span>
+                  {uses.length === 0 ? (
+                    <span className="small muted">아직 이 모델을 참조하는 상세 동작이나 실행 단계가 없습니다.</span>
+                  ) : (
+                    <ul className="model-uses">
+                      {uses.map((u) => (
+                        <li key={`${u.kind}-${u.ownerId}-${u.at}`}>
+                          <button className="link small" onClick={() => go('domains', `${u.domainId}#${u.kind === 'behavior' ? 'spec' : 'design'}`)}>
+                            {u.kind === 'behavior' ? '기능 명세' : '세부 구현'} {u.ownerName}
+                          </button>
+                          <span className="small muted"> {u.at}: {u.text}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               </div>
             )
           })}

@@ -7,10 +7,36 @@ import { normalizeEmoji } from './emoji'
 
 export type FeatureStatus = '초안' | '활성' | '폐기'
 
+/**
+ * 상세 동작: 수용 기준 하나를 언제, 누가, 무엇을 하면, 어떤 결과가 생기는지로 풀어 쓴 것.
+ * 표에는 수용 기준 문장만 두고, 나머지는 명세 머리말의 `behaviors`에 AC ID로 저장한다.
+ * `model`은 이 동작에서 읽거나 바꾸는 모델 (`도메인id/개념 이름`).
+ */
+export interface Behavior {
+  condition?: string
+  actor?: string
+  action?: string
+  result?: string
+  model?: string
+}
+
+export const BEHAVIOR_FIELDS = ['condition', 'actor', 'action', 'result', 'model'] as const
+
+export function cleanBehavior(b: Behavior | undefined): Behavior | undefined {
+  if (!b) return undefined
+  const out: Behavior = {}
+  for (const key of BEHAVIOR_FIELDS) {
+    const v = typeof b[key] === 'string' ? b[key]!.trim() : ''
+    if (v) out[key] = v
+  }
+  return Object.keys(out).length ? out : undefined
+}
+
 export interface AC {
   id: string
   num: number
   text: string
+  behavior?: Behavior
 }
 
 export interface Feature {
@@ -140,7 +166,14 @@ async function loadSpec(ctx: Ctx, domain: Domain): Promise<Spec | null> {
   if (!(await exists(file))) return null
   const { data, content } = await readMd(file)
   const uses: Record<string, string[]> = data.uses ?? {}
-  const features = parseSpecTable(content).features.map((f) => (uses[f.id]?.length ? { ...f, uses: uses[f.id] } : f))
+  const behaviors: Record<string, Behavior> = data.behaviors && typeof data.behaviors === 'object' ? data.behaviors : {}
+  const features = parseSpecTable(content).features.map((f) => {
+    const acs = f.acs.map((a) => {
+      const behavior = cleanBehavior(behaviors[a.id])
+      return behavior ? { ...a, behavior } : a
+    })
+    return { ...f, acs, ...(uses[f.id]?.length ? { uses: uses[f.id] } : {}) }
+  })
   const role: SpecRole = domain.parent ? 'rule' : 'feature'
   return {
     id: data.id ?? `spec-${folder}`,
@@ -219,8 +252,16 @@ export async function addFeature(ctx: Ctx, specId: string, input: { name: string
 async function writeSpecFeatures(ctx: Ctx, spec: Spec, features: Feature[], version: number, acSeq: Record<string, number>, basedOn = spec.basedOn) {
   const { data, content } = await readMd(spec.file)
   const uses = Object.fromEntries(features.filter((f) => f.uses?.length).map((f) => [f.id, f.uses]))
-  const { uses: _old, ...rest } = data
-  await writeMd(spec.file, { ...rest, version, acSeq, basedOn, ...(Object.keys(uses).length ? { uses } : {}) }, replaceSpecTable(content, features))
+  const behaviors = Object.fromEntries(features.flatMap((f) => f.acs.flatMap((a) => {
+    const b = cleanBehavior(a.behavior)
+    return b ? [[a.id, b]] : []
+  })))
+  const { uses: _old, behaviors: _oldBehaviors, ...rest } = data
+  await writeMd(spec.file, {
+    ...rest, version, acSeq, basedOn,
+    ...(Object.keys(uses).length ? { uses } : {}),
+    ...(Object.keys(behaviors).length ? { behaviors } : {})
+  }, replaceSpecTable(content, features))
 }
 
 function sameFeature(a: Feature, b: Feature): boolean {
@@ -271,7 +312,8 @@ export async function saveFeatures(
       .filter((a) => a.text.trim())
       .map((a) => {
         const num = a.num > 0 ? a.num : ++seq
-        return { id: `${f.id}-AC${num}`, num, text: a.text.trim() }
+        const behavior = cleanBehavior(a.behavior)
+        return { id: `${f.id}-AC${num}`, num, text: a.text.trim(), ...(behavior ? { behavior } : {}) }
       })
     acSeq[f.id] = Math.max(seq, ...acs.map((a) => a.num), 0)
     const uses = spec.role === 'feature' ? [...new Set((f.uses ?? []).map((u) => u.trim()).filter(Boolean))] : []

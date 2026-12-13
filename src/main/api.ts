@@ -17,7 +17,7 @@ import * as kg from '../core/graph'
 import * as df from '../core/diff'
 import { buildDomainMap, buildDomainScope } from '../core/domainmap'
 import { checkAnchors } from '../core/codecheck'
-import { ensureModelSection } from '../core/model'
+import { appendConcept, ensureModelSection, type NewConcept } from '../core/model'
 import { listChanges, readSnapshot, type ChangeInput, type ChangeSet } from '../core/changes'
 import { exists, writeMd } from '../core/md'
 import type { TerminalKind, TerminalSnapshot } from '../core/terminal'
@@ -423,6 +423,17 @@ export function createApi(deps: ApiDeps) {
     },
     /** 모델 섹션이 없는 도메인 문서 본문에 빈 모델 표를 붙인 결과 (저장은 하지 않음) */
     withModelSection: (content: string) => ensureModelSection(content),
+    /** 모델 표에 개념 한 줄을 넣고 저장한다. 다른 화면에서 쓰던 항목에 바로 잇도록 `도메인id/이름`을 돌려준다. */
+    async addConcept(domainId: string, input: NewConcept) {
+      const c = need()
+      const domain = (await dm.listDomains(c)).find((d) => d.id === domainId)
+      if (!domain) throw new Error(`도메인을 찾을 수 없습니다: ${domainId}`)
+      const content = appendConcept(domain.content, input)
+      const name = input.name.trim()
+      const r = await dm.saveDomain(c, domainId, { content }, { size: 'minor', summary: `모델 추가: ${name}` })
+      await afterChange(r.change)
+      return { domain: r.domain, ref: `${domainId}/${name}` }
+    },
     async history(target: string) {
       return (await listChanges(need())).filter((c) => c.target === target).reverse()
     },
@@ -468,6 +479,7 @@ export function createApi(deps: ApiDeps) {
     },
     createDesign: (specId: string, featureId: string) => ds.createDesign(need(), specId, featureId),
     createSystemDesign: () => ds.createSystemDesign(need()),
+    saveDesignSteps: (id: string, steps: ds.DesignStep[]) => ds.saveDesignSteps(need(), id, steps),
     async saveDesign(id: string, content: string, change: ChangeInput, sections: string[] = []) {
       const r = await ds.saveDesign(need(), id, content, change, sections)
       return { ...r, review: await afterChange(r.change) }

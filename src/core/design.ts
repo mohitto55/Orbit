@@ -18,6 +18,19 @@ export interface DesignRef {
   version?: number
 }
 
+/**
+ * 실행 단계: 세부 구현이 실제로 실행되는 순서. 각 단계에서 읽거나 바꾸는 모델과 담당 함수를 잇는다.
+ * `model`은 `도메인id/개념 이름`.
+ */
+export interface DesignStep {
+  action: string
+  handler?: string
+  model?: string
+  operation?: '읽기' | '저장' | '변경' | ''
+}
+
+export const STEP_OPERATIONS = ['읽기', '저장', '변경'] as const
+
 export interface Design {
   id: string
   title: string
@@ -27,7 +40,25 @@ export interface Design {
   version: number
   basedOn: DesignBasedOn[]
   refs: DesignRef[]
+  /** 실행 단계 (읽을 때는 늘 채운다. 없으면 빈 목록) */
+  steps?: DesignStep[]
   content: string
+}
+
+function cleanSteps(raw: unknown): DesignStep[] {
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap((s: any) => {
+    const action = typeof s?.action === 'string' ? s.action.trim() : ''
+    if (!action) return []
+    const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
+    const operation = (STEP_OPERATIONS as readonly string[]).includes(text(s.operation)) ? (text(s.operation) as DesignStep['operation']) : ''
+    return [{
+      action,
+      ...(text(s.handler) ? { handler: text(s.handler) } : {}),
+      ...(text(s.model) ? { model: text(s.model) } : {}),
+      ...(operation ? { operation } : {})
+    }]
+  })
 }
 
 async function loadDesign(file: string, folder: string | undefined): Promise<Design> {
@@ -46,8 +77,23 @@ async function loadDesign(file: string, folder: string | undefined): Promise<Des
     refs: Array.isArray(data.refs)
       ? data.refs.map((r: any) => ({ ref: r.ref, section: r.section, version: r.version == null ? undefined : Number(r.version) }))
       : [],
+    steps: cleanSteps(data.steps),
     content
   }
+}
+
+/**
+ * 실행 단계만 바꾼다. 본문과 버전은 그대로 둔다.
+ * 단계는 본문(설계 결정)을 고치지 않고 모델과 함수의 위치를 잇는 색인이라 변경 기록을 남기지 않는다.
+ */
+export async function saveDesignSteps(ctx: Ctx, id: string, steps: DesignStep[]): Promise<Design> {
+  const design = (await listDesigns(ctx)).find((d) => d.id === id)
+  if (!design) throw new Error(`설계를 찾을 수 없습니다: ${id}`)
+  const clean = cleanSteps(steps)
+  const { data, content } = await readMd(design.file)
+  const { steps: _old, ...rest } = data
+  await writeMd(design.file, clean.length ? { ...rest, steps: clean } : rest, content)
+  return loadDesign(design.file, design.folder)
 }
 
 export async function listDesigns(ctx: Ctx): Promise<Design[]> {

@@ -13,7 +13,7 @@ let bound: Record<string, string>, runs: unknown[], go: ReturnType<typeof vi.fn>
 
 const graph = (id: string, title: string, type = 'task') => ({ id, title, nodes: [{ id: 'in', kind: 'function-input', params: [{ id: 'job', name: '할 일', type }] }], edges: [] })
 const feature: LinkedDoc = { kind: 'feature', link: 'RVER-F02', specId: 's', domainId: 'room', path: ['방 설정'], featureId: 'RVER-F02', name: '이전 방 버전 복원', purpose: '저장한 버전을 다시 적용한다', status: '초안', acs: [{ id: 'RVER-F02-AC1', text: '설정, 프롬프트, 트리거를 복원한다' }], designs: [{ id: 'design-1', title: '복원 흐름' }] }
-const model: LinkedDoc = { kind: 'model', link: '방 버전 스냅샷', domainId: 'version', path: ['방 설정', '방 버전과 적용', '방 버전 스냅샷'], name: '방 버전 스냅샷', conceptKind: 'Entity', behavior: '버전별 설정을 담는다', code: ['RoomSnapshot'] }
+const model: LinkedDoc = { kind: 'model', link: '방 버전 스냅샷', domainId: 'version', path: ['방 설정', '방 버전과 적용', '방 버전 스냅샷'], name: '방 버전 스냅샷', conceptKind: 'Entity', behavior: '버전별 설정을 담는다', code: ['RoomSnapshot'], uses: [] }
 
 async function click(text: string, scope: ParentNode = host) {
   const button = [...scope.querySelectorAll('button')].find((b) => b.textContent?.trim() === text)
