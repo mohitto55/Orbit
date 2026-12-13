@@ -94,7 +94,7 @@ export default function Author({ focus, go, refreshKey }: PageProps) {
           {task && section !== 'guide' && section !== 'task' && <p className="author-context small muted">할 일 / {task.title}</p>}
           {notice && notice.at === here && <p className="author-notice" role="status">{notice.text}</p>}
           {section === 'guide' && <Guide ctx={ctx} />}
-          {section === 'task' && <TaskForm key={`${taskId ?? 'new'}-${target ?? ''}`} ctx={ctx} />}
+          {section === 'task' && <TaskForm key={`${taskId ?? 'new'}-${target ?? ''}`} ctx={ctx} example={target === 'example'} />}
           {section === 'link' && <LinkPage ctx={ctx} />}
           {section === 'spec' && <SpecForm key={target ?? 'new'} ctx={ctx} featureId={target} />}
           {section === 'model' && <ModelForm key={target ?? 'new'} ctx={ctx} modelRef={target} />}
@@ -124,6 +124,7 @@ function Guide({ ctx }: { ctx: Ctx }) {
       <p className="author-intro">할 일에 원하는 결과를 먼저 적으세요. 이미 정해진 동작과 모델은 검색해서 연결하고, 새로 결정한 내용만 문서에 추가하세요.</p>
       <div className="author-actions">
         <button className="primary" onClick={() => ctx.open('task', undefined, undefined, undefined)}>할 일 작성하기</button>
+        <button onClick={() => ctx.open('task', 'example', '복원 예시를 채워 두었어요. 고쳐서 저장해 보세요.', undefined)}>복원 예시로 따라 하기</button>
         {ctx.taskId && <button onClick={() => ctx.open('link')}>이 할 일에 자료 연결</button>}
       </div>
       <h2>처음 작성하는 할 일</h2>
@@ -150,10 +151,15 @@ function Guide({ ctx }: { ctx: Ctx }) {
 }
 
 /* 할 일 작성 */
-function TaskForm({ ctx }: { ctx: Ctx }) {
+const EXAMPLE_TASK = {
+  title: '이전 방 버전 복원',
+  goal: ['방 관리자가 **선택한 방 버전**을 현재 방에 다시 적용할 수 있게 한다.', '', '## 확인할 항목', '- [ ] 설정과 프롬프트가 [[방 버전 스냅샷]]과 일치한다.', '- [ ] 대화 트리거도 함께 복원한다.'].join('\n')
+}
+
+function TaskForm({ ctx, example = false }: { ctx: Ctx; example?: boolean }) {
   const editing = ctx.task
-  const [title, setTitle] = useState(editing?.title ?? '')
-  const [goal, setGoal] = useState(editing?.body ?? '')
+  const [title, setTitle] = useState(editing?.title ?? (example ? EXAMPLE_TASK.title : ''))
+  const [goal, setGoal] = useState(editing?.body ?? (example ? EXAMPLE_TASK.goal : ''))
   const [busy, setBusy] = useState(false)
   const [attaching, setAttaching] = useState(false)
   useEffect(() => { if (editing) { setTitle(editing.title); setGoal(editing.body) } }, [editing?.id])

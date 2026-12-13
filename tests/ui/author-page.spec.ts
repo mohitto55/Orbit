@@ -16,6 +16,14 @@ test('작성 화면: 할 일을 쓰고, 명세, 모델, 세부 구현을 작성�
   await expect(main.locator('h1')).toHaveText('작성 안내')
   if (shots) await page.screenshot({ path: `${shots}/author-guide.png` })
 
+  // 복원 예시로 따라 하기: 예시가 채워진 할 일 작성 화면
+  await main.getByRole('button', { name: '복원 예시로 따라 하기' }).click()
+  await expect(main.locator('h1')).toHaveText('할 일 작성')
+  await expect(main.getByLabel('제목')).toHaveValue('이전 방 버전 복원')
+  await expect(main.locator('.live-markdown')).toContainText('대화 트리거도 함께 복원한다')
+  await expect(main.locator('.author-notice')).toContainText('복원 예시를 채워 두었어요')
+  await page.locator('.author-nav').getByRole('button', { name: '작성 안내' }).click()
+
   // 할 일 작성
   await main.getByRole('button', { name: '할 일 작성하기' }).click()
   await expect(main.locator('h1')).toHaveText('할 일 작성')
