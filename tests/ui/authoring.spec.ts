@@ -26,6 +26,10 @@ test('작성 흐름: 할 일에서 명세로 가서 상세 동작을 쓰고, 그
   await page.locator('.todo-title', { hasText: '이전 방 버전 복원' }).click()
   await page.locator('.task-doc').first().getByRole('button', { name: '기능 페이지 열기' }).click()
   await page.locator('.feature-page .crumbs').getByRole('button', { name: '방 설정' }).click()
+  // 도메인의 기능 명세 탭은 기능 명세 목록과 같은 줄을 보여 주고, 표는 접어 둔다
+  await expect(page.locator(`.domain-features [data-feature="${featureId}"]`)).toContainText('이전 방 버전 복원')
+  const more = page.locator('.spec-table-more')
+  if ((await more.getAttribute('open')) === null) await more.locator(':scope > summary').click()
   const row = page.locator(`[data-feature-id="${featureId}"]`)
   await row.getByRole('button', { name: '상세 동작 보기' }).click()
   const panel = page.locator(`#behaviors-${featureId}`)
@@ -67,6 +71,7 @@ test('작성 흐름: 할 일에서 명세로 가서 상세 동작을 쓰고, 그
 
   // 명세 표에서 펼치면 시안처럼 번호 붙은 동작 안에 그 동작의 수용 기준이 묶여 보인다
   await main.locator('.crumbs').getByRole('button', { name: '방 설정' }).click()
+  if ((await more.getAttribute('open')) === null) await more.locator(':scope > summary').click()
   // 표 화면은 열린 채 남아 있어 펼친 상태가 이어질 수 있다
   const toggle = row.locator('.spec-behaviors-toggle')
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click()
@@ -83,7 +88,7 @@ test('작성 흐름: 할 일에서 명세로 가서 상세 동작을 쓰고, 그
   await panel.scrollIntoViewIfNeeded()
   if (shots) await page.screenshot({ path: `${shots}/authoring-table-behaviors.png` })
   // 세부 구현에 실행 단계를 적고 모델을 잇는다
-  await page.locator('.tabs').getByRole('button', { name: '설계 (3층)' }).click()
+  await page.locator('.tabs').getByRole('button', { name: '설계' }).click()
   const steps = page.locator('.design-steps')
   await steps.getByLabel('1단계에서 하는 일').fill('선택한 스냅샷을 읽는다')
   await steps.getByLabel('담당 함수 (선택 사항)').fill('RoomConfigService.restore_version()')

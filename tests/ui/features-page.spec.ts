@@ -111,6 +111,28 @@ test('기능 명세: 할 일에서 새 기능을 만들고, 기능 페이지에�
   await model.locator('.model-uses-list').getByRole('button', { name: /이전 방 버전 복원/ }).last().click()
   await expect(main.getByRole('tab', { name: '현재 구현' })).toHaveAttribute('aria-selected', 'true')
 
+  // 뒤로가기: 탭 전환은 기록하지 않고, 지나온 화면으로 돌아간다
+  const backBtn = page.locator('.main-back')
+  await expect(backBtn).toHaveText('← 모델')
+  await backBtn.click()
+  await expect(model.getByLabel('모델 이름')).toHaveValue('방 버전 스냅샷')
+  await expect(backBtn).toHaveText('← 기능 명세')
+  await backBtn.click()
+  await expect(main.getByRole('tab', { name: '수용 기준' })).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.press('Alt+ArrowLeft')
+  await expect(main.locator('h1')).toHaveText('새 기능')
+
+  // 도메인의 기능 명세 탭도 같은 목록이고, 누르면 같은 기능 페이지가 열린다
+  await page.locator('nav').getByRole('button', { name: '기능 명세' }).click()
+  await page.locator(`.feature-list-page [data-feature="${featureId}"]`).click()
+  await main.locator('.crumbs').getByRole('button', { name: '방 설정' }).click()
+  await page.locator(`.domain-features [data-feature="${featureId}"]`).click()
+  await expect(main.getByLabel('기능 이름')).toHaveValue('이전 방 버전 복원')
+  if (shots) await page.screenshot({ path: `${shots}/feature-back.png` })
+  await backBtn.click()
+  await expect(page.locator('.domain-features')).toBeVisible()
+  if (shots) await page.screenshot({ path: `${shots}/domain-features.png` })
+
   // 다시 열어도 남아 있고, 목록에서 찾을 수 있다
   await page.reload()
   await nav.getByRole('button', { name: '기능 명세' }).click()

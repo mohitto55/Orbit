@@ -76,7 +76,7 @@ async function openDocument(orbit: Orbit, kind: Kind) {
   } else {
     await page.locator('nav').getByRole('button', { name: '도메인', exact: true }).click()
     await page.getByRole('button', { name: kind === 'system' ? '공통 설계' : '문서로', exact: true }).click()
-    if (kind === 'design') await page.getByRole('button', { name: '설계 (3층)', exact: true }).click()
+    if (kind === 'design') await page.getByRole('button', { name: '설계', exact: true }).click()
   }
   const editor = page.locator('.live-markdown:visible')
   await expect(editor).toHaveCount(1)

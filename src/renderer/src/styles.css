@@ -1353,3 +1353,13 @@ ul.author-uses { margin: 6px 0; padding-left: 18px; display: grid; gap: 4px; }
 .context-steps li { padding: 3px 0; }
 .chip.use-저장, .chip.use-변경 { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent); }
 @media (max-width: 960px) { .feature-context { grid-template-columns: minmax(0, 1fr); } }
+.main { flex-direction: column; }
+.main-bar { display: flex; align-items: center; gap: 8px; height: 38px; flex: none; padding: 0 20px; border-bottom: 1px solid var(--line-soft); }
+.main-back { padding: 4px 10px; }
+.main-back:disabled { opacity: 0.45; }
+.main-pages { flex: 1; display: flex; min-height: 0; min-width: 0; }
+.domain-features > .row { margin-bottom: 10px; }
+.domain-features > .row p { margin: 0; }
+.spec-table-more { margin-top: 22px; }
+.spec-table-more > summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 6px 0; }
+.spec-table-more[open] > summary { margin-bottom: 10px; }

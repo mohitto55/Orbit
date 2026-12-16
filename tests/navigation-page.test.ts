@@ -46,7 +46,7 @@ async function body(element: HTMLElement, value: string) {
   await act(async () => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: value } }))
 }
 async function openDesign() {
-  await click('문서로'); await click('세부 도메인'); await click('설계 (3층)'); await click('두 번째 설계')
+  await click('문서로'); await click('세부 도메인'); await click('설계'); await click('두 번째 설계')
 }
 
 beforeEach(async () => {
@@ -110,7 +110,7 @@ it('[PL-F01-AC3] 메뉴를 왕복해도 하위 도메인·설계·작성 내용�
 
   await navigate('도메인')
   expect(shown()).toBe(domainPage)
-  expect(shown().querySelector('.tabs .on')?.textContent).toBe('설계 (3층)')
+  expect(shown().querySelector('.tabs .on')?.textContent).toBe('설계')
   expect(shown().querySelector('.split.inner .tree-item.on')?.textContent?.trim()).toBe('두 번째 설계')
   expect(shown().querySelector('.cm-content')).toBe(editor)
   expect(EditorView.findFromDOM(editor)!.state.sliceDoc()).toContain('작성 중인 두 번째 설계')

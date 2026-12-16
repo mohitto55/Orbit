@@ -63,7 +63,7 @@ it('도메인 전체에서 수용 기준을 검색해 명세를 열고 필터한
   await input(host.querySelector<HTMLInputElement>('[aria-label="기능명세서 검색"]')!, '리프레시')
   expect([...host.querySelectorAll('.spec-search-result')].map((e) => e.textContent)).toEqual([expect.stringContaining('로그인 명세')])
   await act(async () => host.querySelector<HTMLButtonElement>('.spec-search-result')!.click())
-  expect(host.querySelector<HTMLButtonElement>('.tabs .on')?.textContent).toBe('기능 명세 (2층)')
+  expect(host.querySelector<HTMLButtonElement>('.tabs .on')?.textContent).toBe('기능 명세')
   expect(host.querySelector<HTMLInputElement>('[aria-label="기능명세서 검색"]')!.value).toBe('리프레시')
   await input(host.querySelector<HTMLInputElement>('[aria-label="명세 내 기능 검색"]')!, '리프레시')
   expect(host.querySelectorAll('table.spec tbody tr')).toHaveLength(1)

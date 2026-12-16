@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { api } from '../api'
 import type { PageProps } from '../App'
 import type { AC, Behavior, Design, Domain, Feature, FeatureStatus, Spec, Task } from '../types'
@@ -17,31 +17,27 @@ import { resolveModelRef, type ModelRefView } from '../../../core/taskContext'
 export type FeatureTab = 'overview' | 'acs' | 'impl' | 'work'
 const TABS: [FeatureTab, string][] = [['overview', '개요'], ['acs', '수용 기준'], ['impl', '현재 구현'], ['work', '관련 작업']]
 
-export function featureFocus(focus?: string): { id?: string; tab: FeatureTab; taskId?: string } {
+export function featureFocus(focus?: string): { id?: string; tab: FeatureTab; taskId?: string; domainId?: string } {
   const [head, query] = (focus ?? '').split('?')
-  const taskId = new URLSearchParams(query ?? '').get('task') ?? undefined
+  const params = new URLSearchParams(query ?? '')
   const [id, tab] = head.split('#')
-  return { id: id || undefined, tab: (TABS.some(([t]) => t === tab) ? tab : 'acs') as FeatureTab, taskId }
+  return { id: id || undefined, tab: (TABS.some(([t]) => t === tab) ? tab : 'acs') as FeatureTab, taskId: params.get('task') ?? undefined, domainId: params.get('domain') ?? undefined }
 }
 
 export default function Features({ refreshKey, go, focus, reloadBadges }: PageProps) {
-  const { id, tab, taskId } = featureFocus(focus)
+  const { id, tab, taskId, domainId } = featureFocus(focus)
   const [specs, reloadSpecs] = useLoad(() => api.listSpecs(), [refreshKey])
   const [domains, reloadDomains] = useLoad(() => api.listDomains(), [refreshKey])
   const reload = () => { reloadSpecs(); reloadDomains(); reloadBadges() }
   if (!specs || !domains) return null
-  if (id === 'new') return <NewFeature specs={specs} domains={domains} taskId={taskId} go={go} onSaved={reload} />
+  if (id === 'new') return <NewFeature key={domainId ?? ''} specs={specs} domains={domains} taskId={taskId} initialDomain={domainId} go={go} onSaved={reload} />
   if (id) {
     const spec = specs.find((s) => s.features.some((f) => f.id === id))
     const feature = spec?.features.find((f) => f.id === id)
-    if (!spec || !feature) return <div className="page"><Back go={go} /><Empty>기능을 찾을 수 없습니다: {id}</Empty></div>
+    if (!spec || !feature) return <div className="page"><Empty>기능을 찾을 수 없습니다: {id}</Empty></div>
     return <FeaturePage key={`${feature.id}-${spec.version}`} spec={spec} feature={feature} domains={domains} tab={tab} taskId={taskId} go={go} refreshKey={refreshKey} onSaved={reload} onModelCreated={reloadDomains} />
   }
   return <FeatureList specs={specs} domains={domains} go={go} />
-}
-
-function Back({ go }: { go: PageProps['go'] }) {
-  return <button className="link small feature-back" onClick={() => go('features')}>← 기능 명세</button>
 }
 
 /* 목록 */
@@ -69,33 +65,57 @@ function FeatureList({ specs, domains, go }: { specs: Spec[]; domains: Domain[];
       {[...groups.entries()].map(([domainId, list]) => (
         <section key={domainId} className="feature-group">
           <h3 className="small muted">{domainPath(domains, domainId).join(' › ')}</h3>
-          <ul className="feature-rows">
-            {list.map(({ f }) => (
-              <li key={f.id}>
-                <button className="feature-row" onClick={() => go('features', f.id)} data-feature={f.id}>
-                  <span className="mono small muted">{f.id}</span>
-                  <span className="feature-row-name">{f.icon ? `${f.icon} ` : ''}{f.name}</span>
-                  <span className="feature-row-purpose small muted">{f.purpose}</span>
-                  <span className="small muted">상세 동작 {f.behaviors?.length ?? 0}개, 수용 기준 {f.acs.length}개</span>
-                  <Badge kind={f.status === '활성' ? 'pass' : f.status === '폐기' ? 'fail' : 'none'}>{f.status}</Badge>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <FeatureRows features={list.map((r) => r.f)} go={go} />
         </section>
       ))}
     </div>
   )
 }
 
+/** 기능 한 줄씩: 기능 명세 목록과 도메인의 기능 명세 탭이 같은 모양을 쓴다 */
+export function FeatureRows({ features, go }: { features: Feature[]; go: PageProps['go'] }) {
+  return (
+    <ul className="feature-rows">
+      {features.map((f) => (
+        <li key={f.id}>
+          <button className="feature-row" onClick={() => go('features', f.id)} data-feature={f.id}>
+            <span className="mono small muted">{f.id}</span>
+            <span className="feature-row-name">{f.icon ? `${f.icon} ` : ''}{f.name}</span>
+            <span className="feature-row-purpose small muted">{f.purpose}</span>
+            <span className="small muted">상세 동작 {f.behaviors?.length ?? 0}개, 수용 기준 {f.acs.length}개</span>
+            <Badge kind={f.status === '활성' ? 'pass' : f.status === '폐기' ? 'fail' : 'none'}>{f.status}</Badge>
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** 도메인 화면의 기능 명세 탭: 기능 명세 목록과 같은 줄을 보여 주고, 열면 같은 기능 페이지로 간다 */
+export function DomainFeatures({ domain, refreshKey, go, children }: { domain: Domain; refreshKey: number; go: PageProps['go']; children?: ReactNode }) {
+  const [specs] = useLoad(() => api.listSpecs(), [refreshKey])
+  if (!specs) return null
+  const features = specs.filter((s) => s.domainId === domain.id).flatMap((s) => s.features).filter((f) => f.status !== '폐기')
+  return (
+    <div className="domain-features">
+      <div className="row between">
+        <p className="muted">{features.length ? `이 도메인의 기능 ${features.length}개. 기능을 누르면 기능 페이지에서 상세 동작, 수용 기준, 현재 구현을 봅니다.` : '이 도메인에는 아직 기능이 없습니다.'}</p>
+        <button className="primary" onClick={() => go('features', `new?domain=${encodeURIComponent(domain.id)}`)}>+ 기능</button>
+      </div>
+      {features.length > 0 && <FeatureRows features={features} go={go} />}
+      {children}
+    </div>
+  )
+}
+
 /* 새 기능: 도메인과 이름만 정하면 기능 페이지가 열린다 */
-function NewFeature({ specs, domains, taskId, go, onSaved }: { specs: Spec[]; domains: Domain[]; taskId?: string; go: PageProps['go']; onSaved: () => void }) {
+function NewFeature({ specs, domains, taskId, initialDomain, go, onSaved }: { specs: Spec[]; domains: Domain[]; taskId?: string; initialDomain?: string; go: PageProps['go']; onSaved: () => void }) {
   const live = domains.filter((d) => d.status !== '폐기됨')
-  const [domainId, setDomainId] = useState(() => live.find((d) => !d.parent)?.id ?? live[0]?.id ?? '')
+  const [domainId, setDomainId] = useState(() => (initialDomain && live.some((d) => d.id === initialDomain) ? initialDomain : live.find((d) => !d.parent)?.id ?? live[0]?.id ?? ''))
   const [name, setName] = useState('')
   const [purpose, setPurpose] = useState('')
   const [busy, setBusy] = useState(false)
-  if (live.length === 0) return <div className="page"><Back go={go} /><Empty>기능은 도메인에 속합니다. 먼저 <button className="link" onClick={() => go('domains')}>도메인</button>을 만드세요.</Empty></div>
+  if (live.length === 0) return <div className="page"><Empty>기능은 도메인에 속합니다. 먼저 <button className="link" onClick={() => go('domains')}>도메인</button>을 만드세요.</Empty></div>
   const owner = specs.find((s) => s.domainId === domainId)
   const save = async () => {
     if (!name.trim()) return toast('기능 이름을 입력해 주세요', 'error')
@@ -120,7 +140,6 @@ function NewFeature({ specs, domains, taskId, go, onSaved }: { specs: Spec[]; do
   }
   return (
     <div className="page feature-page">
-      <Back go={go} />
       <h1>새 기능</h1>
       <p className="muted">사용자가 할 수 있게 되는 일을 이름으로 씁니다. 저장하면 기능 페이지가 열리고, 거기서 상세 동작과 수용 기준을 적습니다.</p>
       <div className="feature-new">
@@ -242,7 +261,7 @@ function FeaturePage({ spec, feature, domains, tab, taskId, go, refreshKey, onSa
   const draft = rowsToFeature(rows, loose, feature.acs)
   const dirty = name.trim() !== feature.name || purpose.trim() !== feature.purpose || status !== feature.status ||
     JSON.stringify(draft) !== JSON.stringify(rowsToFeature(initial.rows, initial.loose, feature.acs))
-  const setTab = (t: FeatureTab) => go('features', `${feature.id}#${t}${taskId ? `?task=${taskId}` : ''}`)
+  const setTab = (t: FeatureTab) => go('features', `${feature.id}#${t}${taskId ? `?task=${taskId}` : ''}`, { replace: true })
   const setRow = (i: number, patch: Partial<Row>) => setRows((all) => all.map((r, j) => (j === i ? { ...r, ...patch } : r)))
   const setBehavior = (i: number, patch: Partial<Behavior>) => setRows((all) => all.map((r, j) => (j === i ? { ...r, behavior: { ...r.behavior, ...patch } } : r)))
   const model = (ref?: string) => resolveModelRef(domains, ref)

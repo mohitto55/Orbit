@@ -25,6 +25,12 @@ import { accountBlock, defaultAccountId, type AccountView, type AgentProvider } 
 
 export type Page = 'dashboard' | 'domains' | 'reviews' | 'tasks' | 'features' | 'model' | 'verification' | 'drift' | 'knowledge' | 'graph' | 'terminal' | 'automation' | 'accounts' | 'settings'
 
+function pageLabel(p: Page): string {
+  if (p === 'model') return '모델'
+  if (p === 'accounts') return '계정'
+  return NAV.find((n) => n.id === p)?.label ?? '이전 화면'
+}
+
 const NAV: { id: Page; label: string; group?: string; badge?: (d: DashboardData) => number }[] = [
   { id: 'dashboard', label: '대시보드', group: '작업' },
   { id: 'tasks', label: '할 일', badge: (d) => d.inbox + d.dueTasks.length },
@@ -42,7 +48,8 @@ const NAV: { id: Page; label: string; group?: string; badge?: (d: DashboardData)
 
 export interface PageProps {
   refreshKey: number
-  go: (page: Page, focus?: string) => void
+  /** 화면 이동. replace면 뒤로가기 기록을 남기지 않는다 (같은 화면 안의 탭 전환) */
+  go: (page: Page, focus?: string, opts?: { replace?: boolean }) => void
   focus?: string
   reloadBadges: () => void
 }
@@ -102,7 +109,41 @@ function Application() {
     }
   }, [])
 
-  const go = (p: Page, f?: string) => {
+  // 뒤로가기: 지나온 화면과 그 화면의 위치(focus)를 쌓아 두고, 버튼, Alt+왼쪽 화살표, 마우스 뒤로 버튼으로 돌아간다
+  const here = useRef<{ page: Page; focus?: string }>({ page, focus })
+  here.current = { page, focus }
+  const trail = useRef<{ page: Page; focus?: string }[]>([])
+  const [backTo, setBackTo] = useState<{ page: Page; focus?: string } | null>(null)
+  const back = () => {
+    const prev = trail.current.pop()
+    setBackTo(trail.current.at(-1) ?? null)
+    if (!prev) return
+    setPage(prev.page)
+    localStorage.setItem('orbit:last-page', prev.page)
+    setFocus(prev.focus)
+  }
+  const backRef = useRef(back)
+  backRef.current = back
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.altKey || e.key !== 'ArrowLeft' || e.ctrlKey || e.shiftKey || e.metaKey) return
+      if ((e.target as HTMLElement | null)?.closest?.('.xterm, input, textarea, [contenteditable="true"]')) return
+      e.preventDefault()
+      backRef.current()
+    }
+    const onMouse = (e: MouseEvent) => { if (e.button === 3) { e.preventDefault(); backRef.current() } }
+    window.addEventListener('keydown', onKey)
+    window.addEventListener('mouseup', onMouse)
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('mouseup', onMouse) }
+  }, [])
+
+  const go = (p: Page, f?: string, opts?: { replace?: boolean }) => {
+    const cur = here.current
+    if (!opts?.replace && (cur.page !== p || cur.focus !== f)) {
+      trail.current.push(cur)
+      if (trail.current.length > 50) trail.current.shift()
+      setBackTo(cur)
+    }
     setPage(p)
     localStorage.setItem('orbit:last-page', p)
     setFocus(f)
@@ -192,6 +233,12 @@ function Application() {
         </div>
       </aside>
       <main className="main" key={project.projectDir}>
+        <div className="main-bar">
+          <button className="ghost small main-back" disabled={!backTo} onClick={back} title="뒤로 (Alt+왼쪽 화살표)" aria-label="뒤로">
+            ← {backTo ? pageLabel(backTo.page) : '뒤로'}
+          </button>
+        </div>
+        <div className="main-pages">
         <AutomationProvider go={go}>
         <PageView visible={page === 'dashboard'}><Dashboard {...props} /></PageView>
         <PageView visible={page === 'domains'}><Domains {...props} focus={page === 'domains' ? focus : undefined} /></PageView>
@@ -208,6 +255,7 @@ function Application() {
         <PageView visible={page === 'automation'}><Automation {...props} focus={page === 'automation' ? focus : undefined} /></PageView>
         <Terminals visible={page === 'terminal'} focus={page === 'terminal' ? focus : undefined} onGraphs={() => go('automation', 'graphs')} />
         </AutomationProvider>
+        </div>
       </main>
       </div>
       <footer className="app-status-bar">
