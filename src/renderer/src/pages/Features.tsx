@@ -11,11 +11,11 @@ import { parseAcList, renderAcList } from '../../../core/acList'
 import { resolveModelRef, type ModelRefView } from '../../../core/taskContext'
 
 /**
- * 기능 명세: 모든 도메인의 기능을 한곳에서 찾고, 기능마다 자기 페이지를 연다.
+ * 기능 목록: 모든 도메인의 기능을 한곳에서 찾고, 기능마다 자기 페이지를 연다.
  * focus는 `기능ID[#탭]`, 새 기능은 `new`. 둘 다 `?task=할일ID`를 붙이면 저장한 기능을 그 할 일에 연결한다.
  */
 export type FeatureTab = 'overview' | 'acs' | 'impl' | 'work'
-const TABS: [FeatureTab, string][] = [['overview', '개요'], ['acs', '수용 기준'], ['impl', '현재 구현'], ['work', '관련 작업']]
+const TABS: [FeatureTab, string][] = [['overview', '개요'], ['acs', '기능 명세'], ['impl', '현재 구현'], ['work', '관련 작업']]
 
 export function featureFocus(focus?: string): { id?: string; tab: FeatureTab; taskId?: string; domainId?: string } {
   const [head, query] = (focus ?? '').split('?')
@@ -35,7 +35,7 @@ export default function Features({ refreshKey, go, focus, reloadBadges }: PagePr
     const spec = specs.find((s) => s.features.some((f) => f.id === id))
     const feature = spec?.features.find((f) => f.id === id)
     if (!spec || !feature) return <div className="page"><Empty>기능을 찾을 수 없습니다: {id}</Empty></div>
-    return <FeaturePage key={`${feature.id}-${spec.version}`} spec={spec} feature={feature} domains={domains} tab={tab} taskId={taskId} go={go} refreshKey={refreshKey} onSaved={reload} onModelCreated={reloadDomains} />
+    return <FeaturePage key={`${feature.id}-${spec.version}`} specs={specs} spec={spec} feature={feature} domains={domains} tab={tab} taskId={taskId} go={go} refreshKey={refreshKey} onSaved={reload} onModelCreated={reloadDomains} />
   }
   return <FeatureList specs={specs} domains={domains} go={go} />
 }
@@ -44,15 +44,17 @@ export default function Features({ refreshKey, go, focus, reloadBadges }: PagePr
 function FeatureList({ specs, domains, go }: { specs: Spec[]; domains: Domain[]; go: PageProps['go'] }) {
   const [q, setQ] = useState('')
   const [showRetired, setShowRetired] = useState(false)
-  const rows = specs.flatMap((s) => s.features.map((f) => ({ spec: s, f, path: domainPath(domains, s.domainId) })))
+  // 기능 목록에는 사용자 기능만 둔다. 하위 도메인의 규칙은 그 규칙을 쓰는 기능 안에서 본다
+  const ruleName = (id: string) => ruleOf(specs, id)?.rule.name ?? ''
+  const rows = specs.filter((s) => s.role === 'feature').flatMap((s) => s.features.map((f) => ({ spec: s, f, path: domainPath(domains, s.domainId) })))
   const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  const shown = rows.filter(({ f, path }) => (showRetired || f.status !== '폐기') && words.every((w) => [f.id, f.name, f.purpose, path.join(' '), ...f.acs.map((a) => a.text), ...(f.behaviors ?? []).map((b) => `${b.name ?? ''} ${b.action ?? ''}`)].join(' ').toLowerCase().includes(w)))
+  const shown = rows.filter(({ f, path }) => (showRetired || f.status !== '폐기') && words.every((w) => [f.id, f.name, f.purpose, path.join(' '), ...f.acs.map((a) => a.text), ...(f.behaviors ?? []).map((b) => `${b.name ?? ''} ${b.action ?? ''}`), ...(f.uses ?? []).map(ruleName)].join(' ').toLowerCase().includes(w)))
   const groups = new Map<string, typeof shown>()
   for (const r of shown) groups.set(r.spec.domainId, [...(groups.get(r.spec.domainId) ?? []), r])
   return (
     <div className="page feature-list-page">
       <div className="row between">
-        <h2>기능 명세</h2>
+        <h2>기능 목록</h2>
         <button className="primary" onClick={() => go('features', 'new')}>+ 기능</button>
       </div>
       <p className="muted">사용자가 하는 행동과 그 결과를 기능 단위로 적습니다. 기능을 열면 상세 동작과 수용 기준, 현재 구현, 관련 작업을 한 페이지에서 봅니다.</p>
@@ -72,7 +74,7 @@ function FeatureList({ specs, domains, go }: { specs: Spec[]; domains: Domain[];
   )
 }
 
-/** 기능 한 줄씩: 기능 명세 목록과 도메인의 기능 명세 탭이 같은 모양을 쓴다 */
+/** 기능 한 줄씩: 기능 목록과 도메인의 기능 목록 탭이 같은 모양을 쓴다 */
 export function FeatureRows({ features, go }: { features: Feature[]; go: PageProps['go'] }) {
   return (
     <ul className="feature-rows">
@@ -91,7 +93,7 @@ export function FeatureRows({ features, go }: { features: Feature[]; go: PagePro
   )
 }
 
-/** 도메인 화면의 기능 명세 탭: 기능 명세 목록과 같은 줄을 보여 주고, 열면 같은 기능 페이지로 간다 */
+/** 도메인 화면의 기능 목록 탭: 기능 목록과 같은 줄을 보여 주고, 열면 같은 기능 페이지로 간다 */
 export function DomainFeatures({ domain, refreshKey, go, children }: { domain: Domain; refreshKey: number; go: PageProps['go']; children?: ReactNode }) {
   const [specs] = useLoad(() => api.listSpecs(), [refreshKey])
   if (!specs) return null
@@ -99,8 +101,10 @@ export function DomainFeatures({ domain, refreshKey, go, children }: { domain: D
   return (
     <div className="domain-features">
       <div className="row between">
-        <p className="muted">{features.length ? `이 도메인의 기능 ${features.length}개. 기능을 누르면 기능 페이지에서 상세 동작, 수용 기준, 현재 구현을 봅니다.` : '이 도메인에는 아직 기능이 없습니다.'}</p>
-        <button className="primary" onClick={() => go('features', `new?domain=${encodeURIComponent(domain.id)}`)}>+ 기능</button>
+        {domain.parent
+          ? <p className="muted">{features.length ? `이 하위 도메인의 규칙 ${features.length}개. 규칙은 기능 목록에 따로 나오지 않고, 그 규칙을 쓰는 기능의 기능 명세 탭에서 함께 봅니다.` : '이 하위 도메인에는 아직 규칙이 없습니다.'}</p>
+          : <p className="muted">{features.length ? `이 도메인의 기능 ${features.length}개. 기능을 누르면 기능 페이지에서 상세 동작, 수용 기준, 현재 구현을 봅니다.` : '이 도메인에는 아직 기능이 없습니다.'}</p>}
+        {!domain.parent && <button className="primary" onClick={() => go('features', `new?domain=${encodeURIComponent(domain.id)}`)}>+ 기능</button>}
       </div>
       {features.length > 0 && <FeatureRows features={features} go={go} />}
       {children}
@@ -110,7 +114,8 @@ export function DomainFeatures({ domain, refreshKey, go, children }: { domain: D
 
 /* 새 기능: 도메인과 이름만 정하면 기능 페이지가 열린다 */
 function NewFeature({ specs, domains, taskId, initialDomain, go, onSaved }: { specs: Spec[]; domains: Domain[]; taskId?: string; initialDomain?: string; go: PageProps['go']; onSaved: () => void }) {
-  const live = domains.filter((d) => d.status !== '폐기됨')
+  // 기능은 최상위 도메인에 둔다. 하위 도메인의 명세는 규칙 명세다
+  const live = domains.filter((d) => d.status !== '폐기됨' && !d.parent)
   const [domainId, setDomainId] = useState(() => (initialDomain && live.some((d) => d.id === initialDomain) ? initialDomain : live.find((d) => !d.parent)?.id ?? live[0]?.id ?? ''))
   const [name, setName] = useState('')
   const [purpose, setPurpose] = useState('')
@@ -235,7 +240,8 @@ async function saveWithChange(specId: string, features: Feature[]) {
   }
 }
 
-function FeaturePage({ spec, feature, domains, tab, taskId, go, refreshKey, onSaved, onModelCreated }: {
+function FeaturePage({ specs, spec, feature, domains, tab, taskId, go, refreshKey, onSaved, onModelCreated }: {
+  specs: Spec[]
   spec: Spec
   feature: Feature
   domains: Domain[]
@@ -303,7 +309,7 @@ function FeaturePage({ spec, feature, domains, tab, taskId, go, refreshKey, onSa
   return (
     <div className="page feature-page">
       <nav className="crumbs small" aria-label="경로">
-        <button className="link" onClick={() => go('features')}>기능 명세</button>
+        <button className="link" onClick={() => go('features')}>기능 목록</button>
         {domainPath(domains, spec.domainId).map((p, i, all) => <span key={i}> › {i === all.length - 1 ? <button className="link" onClick={() => go('domains', `${spec.domainId}#spec`)}>{p}</button> : p}</span>)}
         <span> › <span className="mono">{feature.id}</span></span>
       </nav>
@@ -357,7 +363,7 @@ function FeaturePage({ spec, feature, domains, tab, taskId, go, refreshKey, onSa
           <ol className="feature-overview-behaviors">
             {draft.behaviors.map((b, i) => <li key={i}><button className="link" onClick={() => { setOpen([i]); setTab('acs') }}>{b.name || b.action || `상세 동작 ${i + 1}`}</button> <span className="small muted">수용 기준 {draft.acs.filter((a) => a.group === i).length}개</span></li>)}
           </ol>
-          {draft.behaviors.length === 0 && <p className="small muted">아직 상세 동작이 없습니다. <button className="link" onClick={() => setTab('acs')}>수용 기준 탭</button>에서 추가하세요.</p>}
+          {draft.behaviors.length === 0 && <p className="small muted">아직 상세 동작이 없습니다. <button className="link" onClick={() => setTab('acs')}>기능 명세 탭</button>에서 추가하세요.</p>}
         </section>
       )}
 
@@ -421,6 +427,8 @@ function FeaturePage({ spec, feature, domains, tab, taskId, go, refreshKey, onSa
                 <p className="small muted">예전에 적은 수용 기준입니다. 알맞은 상세 동작의 수용 기준으로 옮기면 그 동작의 기준이 됩니다.</p>
               </div>
             )}
+            {spec.role === 'feature' && <UsedRules uses={feature.uses ?? []} specs={specs} domains={domains} go={go} />}
+            {spec.role === 'rule' && <RuleUsers ruleId={feature.id} specs={specs} domains={domains} go={go} />}
           </section>
           <aside className="feature-side">
             <h4>현재 구현</h4>
@@ -543,6 +551,67 @@ function OwnershipTree({ domains, touched, go }: { domains: Domain[]; touched: M
     <section className="ownership-tree" aria-label="소유 구조">
       <h4>소유 구조 <span className="small muted">도메인 › 하위 도메인 › 모델</span></h4>
       <ul>{roots.map((id) => node(id, 0))}</ul>
+    </section>
+  )
+}
+/** 규칙 ID(규칙 또는 그 수용 기준)로 규칙 명세의 한 줄을 찾는다 */
+function ruleOf(specs: Spec[], id: string): { spec: Spec; rule: Feature; ac?: AC } | undefined {
+  for (const s of specs) {
+    if (s.role !== 'rule') continue
+    for (const f of s.features) {
+      if (f.id === id) return { spec: s, rule: f }
+      const ac = f.acs.find((a) => a.id === id)
+      if (ac) return { spec: s, rule: f, ac }
+    }
+  }
+  return undefined
+}
+
+/** 기능이 따르는 하위 도메인 규칙 (명세의 uses) */
+function UsedRules({ uses, specs, domains, go }: { uses: string[]; specs: Spec[]; domains: Domain[]; go: PageProps['go'] }) {
+  const found = uses.map((id) => ({ id, hit: ruleOf(specs, id) }))
+  return (
+    <section className="feature-rules">
+      <h3>이 기능이 따르는 규칙 <span className="small muted">{uses.length}개</span></h3>
+      {uses.length === 0 ? <p className="small muted">하위 도메인의 규칙을 쓰지 않습니다. 도메인의 기능 목록 탭에서 표로 보기를 열어 쓰는 규칙을 고를 수 있습니다.</p> : (
+        <ul className="rule-list">
+          {found.map(({ id, hit }) => (
+            <li key={id} data-rule={id}>
+              {hit ? <>
+                <div className="row">
+                  <button className="link" onClick={() => go('features', hit.rule.id)}>{hit.rule.name}</button>
+                  <span className="mono small muted">{hit.ac ? hit.ac.id : hit.rule.id}</span>
+                  <span className="small muted">{domainPath(domains, hit.spec.domainId).join(' › ')}</span>
+                </div>
+                <ul className="rule-acs">
+                  {(hit.ac ? [hit.ac] : hit.rule.acs).map((a) => <li key={a.id}><span className="mono small muted">AC{a.num}</span> <AcText source={a.text} domains={domains} go={go} /></li>)}
+                </ul>
+              </> : <span className="bad-text small">{id}: 찾을 수 없는 규칙</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+/** 규칙 페이지에서: 이 규칙을 쓰는 기능 */
+function RuleUsers({ ruleId, specs, domains, go }: { ruleId: string; specs: Spec[]; domains: Domain[]; go: PageProps['go'] }) {
+  const users = specs.filter((s) => s.role === 'feature').flatMap((s) => s.features.filter((f) => (f.uses ?? []).some((u) => u === ruleId || u.startsWith(`${ruleId}-AC`))).map((f) => ({ s, f })))
+  return (
+    <section className="feature-rules">
+      <h3>이 규칙을 쓰는 기능 <span className="small muted">{users.length}개</span></h3>
+      {users.length === 0 ? <p className="small muted">아직 이 규칙을 쓰는 기능이 없습니다.</p> : (
+        <ul className="rule-list">
+          {users.map(({ s, f }) => (
+            <li key={f.id} className="row">
+              <button className="link" onClick={() => go('features', f.id)}>{f.name}</button>
+              <span className="mono small muted">{f.id}</span>
+              <span className="small muted">{domainPath(domains, s.domainId).join(' › ')}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </section>
   )
 }

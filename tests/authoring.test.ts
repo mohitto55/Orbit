@@ -129,6 +129,11 @@ describe('작성 흐름', () => {
     expect(model[1]).toEqual(expect.objectContaining({ behavior: '누가 **언제**<br>복원했는지', code: ['RestoreLog'], relations: [{ type: '사용', to: '스냅샷' }] }))
     expect(() => replaceConcept(next, '복원 이력', { name: '스냅샷' })).toThrow(/이미 있는 모델/)
     expect(() => replaceConcept(next, '없는 모델', { name: 'x' })).toThrow(/찾을 수 없습니다/)
+
+    // 모델 페이지는 코드 칸을 보내지 않으므로 그대로 두고, 관계는 고친 대로 쓴다
+    const again = parseModel(replaceConcept(next, '복원 이력', { name: '복원 이력', kind: 'Event', relations: [{ type: '기록 대상', to: '스냅샷' }, { type: '', to: '다른 도메인/설정' }] }))[1]
+    expect(again.code).toEqual(['RestoreLog'])
+    expect(again.relations).toEqual([{ type: '기록대상', to: '스냅샷' }, { type: '관련', to: '다른 도메인/설정' }])
   })
 
   it('실행 단계와 함께 구현 흐름 이름을 바꾼다', async () => {

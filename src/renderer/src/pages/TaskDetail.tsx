@@ -217,29 +217,56 @@ function RunEntry({ run, open, onToggle, onInspect }: { run: TaskRun; open: bool
   )
 }
 
-function LinkPicker({ options, linked, onAdd }: { options: { id: string; label: string; kind: string }[]; linked: string[]; onAdd: (id: string) => void }) {
+type LinkChoice = { id: string; label: string; kind: string; extra?: string; path?: string }
+const LINK_KINDS = ['전체', '기능 명세', '규칙', '도메인', '모델', '설계'] as const
+
+/**
+ * 연결할 자료 찾기. 기능 명세는 기능 단위로 찾고, 기능의 설명, 상세 동작, 수용 기준, 쓰는 규칙 문장으로도 찾는다.
+ * 빈 칸에 들어가면 기능 목록을 먼저 보여 준다.
+ */
+function LinkPicker({ options, linked, onAdd }: { options: LinkChoice[]; linked: string[]; onAdd: (id: string) => void }) {
   const [query, setQuery] = useState('')
+  const [kind, setKind] = useState<(typeof LINK_KINDS)[number]>('전체')
+  const [open, setOpen] = useState(false)
   const taken = new Set(linked.map((l) => l.trim()))
-  const q = query.trim().toLowerCase()
-  const matches = q ? options.filter((o) => !taken.has(o.id) && (o.id.toLowerCase().includes(q) || o.label.toLowerCase().includes(q))).slice(0, 8) : []
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  const pool = options.filter((o) => !taken.has(o.id) && (kind === '전체' || o.kind === kind))
+  const scored = words.length
+    ? pool.map((o) => {
+      const head = `${o.id} ${o.label}`.toLowerCase()
+      const lines = (o.extra ?? '').split('\n')
+      if (!words.every((w) => head.includes(w) || lines.some((l) => l.toLowerCase().includes(w)))) return null
+      const inHead = words.every((w) => head.includes(w))
+      const hit = inHead ? undefined : lines.find((l) => words.some((w) => l.toLowerCase().includes(w)))
+      return { o, hit, score: (inHead ? 0 : 1) + (o.kind === '기능 명세' ? 0 : 0.5) }
+    }).filter((x): x is NonNullable<typeof x> => !!x).sort((a, b) => a.score - b.score)
+    : open ? pool.filter((o) => kind !== '전체' || o.kind === '기능 명세').map((o) => ({ o, hit: undefined, score: 0 })) : []
+  const matches = scored.slice(0, 10)
   const pick = (id: string) => { onAdd(id); setQuery('') }
   return (
-    <div className="task-link-picker">
-      <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="자료 연결: 기능, 도메인, 모델, 설계 이름이나 ID" aria-label="연결할 자료 찾기" onKeyDown={(e) => { if (e.key === 'Enter' && matches[0]) pick(matches[0].id) }} />
+    <div className="task-link-picker" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOpen(false) }}>
+      <input value={query} onFocus={() => setOpen(true)} onChange={(e) => setQuery(e.target.value)} placeholder="기능 이름, 수용 기준 문장, 도메인, 모델로 찾기" aria-label="연결할 자료 찾기" onKeyDown={(e) => { if (e.key === 'Enter' && matches[0]) pick(matches[0].o.id); if (e.key === 'Escape') setOpen(false) }} />
+      {(open || words.length > 0) && (
+        <div className="task-link-kinds" role="group" aria-label="찾을 자료 종류">
+          {LINK_KINDS.map((k) => <button key={k} className={`chip small${kind === k ? ' on' : ''}`} aria-pressed={kind === k} onClick={() => setKind(k)}>{k}</button>)}
+        </div>
+      )}
       {matches.length > 0 && (
         <ul className="task-link-options" role="listbox">
-          {matches.map((o) => (
+          {matches.map(({ o, hit }) => (
             <li key={`${o.kind}:${o.id}`}>
               <button className="ghost" onClick={() => pick(o.id)}>
                 <span className="small muted">{o.kind}</span>
-                <span>{o.label}</span>
+                <span>{o.path ? o.label.replace(` (${o.path})`, '') : o.label}{o.path && <span className="small muted"> {o.path}</span>}</span>
                 <span className="mono small muted">{o.id}</span>
+                {hit && <span className="small muted task-link-hit">{hit}</span>}
               </button>
             </li>
           ))}
         </ul>
       )}
-      {q && matches.length === 0 && <div className="small muted">일치하는 자료가 없습니다. 아래에서 바뀐 부분만 새로 작성하세요.</div>}
+      {words.length > 0 && matches.length === 0 && <div className="small muted">일치하는 자료가 없습니다. 아래에서 바뀐 부분만 새로 작성하세요.</div>}
+      {words.length === 0 && open && matches.length === 0 && <div className="small muted">아직 기능이 없습니다.</div>}
     </div>
   )
 }
@@ -323,7 +350,6 @@ function DocCard({ doc, defaultOpen, go, onUnlink, proposal, onApplied }: { doc:
           <Path parts={doc.path} />
           {doc.conceptKind && <p className="small muted">{doc.conceptKind}</p>}
           {doc.behavior && <Markdown source={doc.behavior.replace(/<br\s*\/?>/gi, '\n\n')} className="small" />}
-          {doc.code.length > 0 && <p>{doc.code.map((c) => <code key={c}>{c}</code>)}</p>}
           <h4>참조하는 곳</h4>
           {doc.uses.length === 0 ? <p className="small muted">이 모델을 참조하는 상세 동작이나 실행 단계가 없습니다.</p> : (
             <ul className="task-acs">{doc.uses.map((u) => (

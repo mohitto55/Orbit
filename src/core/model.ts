@@ -113,7 +113,19 @@ export interface NewConcept {
   kind?: string
   behavior?: string
   invariants?: string
+  /** 주지 않으면 표의 코드 칸을 그대로 둔다 */
   code?: string[]
+  /** 다른 모델과의 관계. 주지 않으면 표의 관계 칸을 그대로 둔다 */
+  relations?: ConceptRelation[]
+}
+
+/** 관계 칸: `관계이름 [[대상]]`을 쉼표로 잇는다 */
+export function renderRelations(relations: ConceptRelation[]): string {
+  return relations
+    .map((r) => ({ type: r.type.replace(/[\s,[\]<>|]+/g, ''), to: r.to.trim() }))
+    .filter((r) => r.to)
+    .map((r) => `${r.type || '관련'} [[${r.to}]]`)
+    .join(', ')
 }
 
 const modelCell = (s: string | undefined) => (s ?? '').trim().replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>')
@@ -167,7 +179,9 @@ export function replaceConcept(content: string, oldName: string, input: NewConce
     const col = (h: string) => header!.indexOf(h)
     if ((cells[col('개념')] ?? '').replace(/\*\*/g, '').trim() !== oldName) continue
     const code = (input.code ?? []).map((c) => c.trim()).filter(Boolean).map((c) => `\`${c.replace(/`/g, '')}\``).join(', ')
-    const values: Record<string, string> = { 개념: modelCell(name), 종류: modelCell(input.kind), '상태·행위': modelCell(input.behavior), 불변식: modelCell(input.invariants), 코드: code }
+    const values: Record<string, string> = { 개념: modelCell(name), 종류: modelCell(input.kind), '상태·행위': modelCell(input.behavior), 불변식: modelCell(input.invariants) }
+    if (input.code !== undefined) values.코드 = code
+    if (input.relations !== undefined) values.관계 = renderRelations(input.relations)
     const next = header.map((h, k) => (h in values ? values[h] : (cells[k] ?? '').replace(/\|/g, '\\|')))
     lines[i] = `| ${next.join(' | ')} |`
     return lines.join('\n')

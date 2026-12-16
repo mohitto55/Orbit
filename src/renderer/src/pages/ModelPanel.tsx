@@ -11,7 +11,6 @@ import { ModelPath, NewModelModal, domainPath, modelUses } from '../Authoring'
  * 업무 분류(도메인 트리)와 별개로, 모델끼리 어떻게 엮이는지를 본다. 표는 역할 탭의 문서에서 고친다.
  */
 export default function ModelPanel({ domain, domains, refreshKey, go, onEdit, onSaved }: { domain: Domain; domains: Domain[]; refreshKey: number; go: PageProps['go']; onEdit: () => void; onSaved: () => void }) {
-  const [anchors] = useLoad(() => api.checkAnchors(domain.id), [domain.id, domain.version, refreshKey])
   const hasSection = /^## 모델\s*$/m.test(domain.content)
   const [specs] = useLoad(() => api.listSpecs(), [refreshKey, domain.version])
   const [designs] = useLoad(() => api.listDesigns(), [refreshKey, domain.version])
@@ -80,7 +79,6 @@ export default function ModelPanel({ domain, domains, refreshKey, go, onEdit, on
       ) : (
         <div className="concepts">
           {domain.model.map((c) => {
-            const hits = (anchors ?? []).filter((a) => a.concept === c.name)
             const uses = modelUses(`${domain.id}/${c.name}`, specs ?? [], designs ?? [], domains)
             return (
               <div key={c.name} className="concept" data-concept={c.name}>
@@ -106,33 +104,17 @@ export default function ModelPanel({ domain, domains, refreshKey, go, onEdit, on
                 )}
                 {c.relations.length > 0 && (
                   <div className="concept-row">
-                    <span className="muted small">관계</span>
+                    <span className="muted small">다른 모델과의 관계</span>
                     <div className="chips">
                       {c.relations.map((r, i) => {
-                        const other = relTarget(r.to)
-                        return other && other.id !== domain.id ? (
-                          <button key={i} className="chip small cross" title="다른 도메인의 개념" onClick={() => go('domains', `${other.id}#model`)}>
-                            {r.to} ({r.type})
+                        const other = relTarget(r.to) ?? (domain.model.some((x) => x.name === r.to) ? domain : null)
+                        const name = r.to.includes('/') ? r.to.split('/').slice(1).join('/').trim() : r.to
+                        return other ? (
+                          <button key={i} className={`chip small${other.id !== domain.id ? ' cross' : ''}`} title="모델 페이지 열기" onClick={() => go('model', `${other.id}/${name}`)}>
+                            {r.type} {r.to}
                           </button>
                         ) : (
-                          <span key={i} className="chip small">
-                            {r.to} ({r.type})
-                          </span>
-                        )
-                      })}
-                    </div>
-                  </div>
-                )}
-                {c.code.length > 0 && (
-                  <div className="concept-row">
-                    <span className="muted small">코드</span>
-                    <div className="chips">
-                      {c.code.map((code) => {
-                        const h = hits.find((x) => x.anchor === code)
-                        return (
-                          <span key={code} className={`chip small mono ${h ? (h.found ? 'ok' : 'bad') : ''}`} title={h ? (h.found ? h.found : '코드에서 찾지 못했습니다') : '확인 중'}>
-                            {h ? (h.found ? '✓' : '✗') : '…'} {code}
-                          </span>
+                          <span key={i} className="chip small" title="모델 표에서 찾지 못했습니다">{r.type} {r.to}</span>
                         )
                       })}
                     </div>

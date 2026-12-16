@@ -34,7 +34,7 @@ function pageLabel(p: Page): string {
 const NAV: { id: Page; label: string; group?: string; badge?: (d: DashboardData) => number }[] = [
   { id: 'dashboard', label: '대시보드', group: '작업' },
   { id: 'tasks', label: '할 일', badge: (d) => d.inbox + d.dueTasks.length },
-  { id: 'features', label: '기능 명세' },
+  { id: 'features', label: '기능 목록' },
   { id: 'domains', label: '도메인' },
   { id: 'reviews', label: '변경 검토', badge: (d) => d.pendingReviews + d.pendingRequests },
   { id: 'verification', label: '테스트', group: '확인', badge: (d) => d.lastRun?.failed ?? 0 },

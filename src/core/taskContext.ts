@@ -192,13 +192,29 @@ export interface LinkOption {
   kind: string
   /** 작성 화면에서 이 자료를 열 때 쓰는 값: 기능 ID, 도메인 ID, `도메인id/모델`, 설계 ID */
   ref: string
-  /** 검색에 함께 쓰는 글 (담당 함수, 상세 동작 등) */
+  /** 검색에 함께 쓰는 글 (설명, 상세 동작, 수용 기준, 쓰는 규칙 등). 줄마다 하나 */
   extra?: string
+  /** 소유 도메인 경로 */
+  path?: string
 }
 
 export function taskLinkOptions(domains: Domain[], specs: Spec[], designs: Design[]): LinkOption[] {
   const out: LinkOption[] = []
-  for (const s of specs) for (const f of s.features) if (f.status !== '폐기') out.push({ id: f.id, ref: f.id, label: `${f.name} (${domainPath(domains, s.domainId).join(' › ')})`, kind: '기능 명세', extra: [...f.acs.map((a) => a.text), ...(f.behaviors ?? []).map((b) => `${b.name ?? ''} ${b.action ?? ''}`)].join(' ') })
+  // 기능 명세는 기능 단위로 찾는다. 설명, 상세 동작, 수용 기준, 쓰는 규칙까지 검색에 넣는다
+  const ruleName = new Map<string, string>()
+  for (const s of specs) if (s.role === 'rule') for (const f of s.features) { ruleName.set(f.id, f.name); for (const a of f.acs) ruleName.set(a.id, `${f.name} AC${a.num}`) }
+  const featureText = (f: Spec['features'][number]) => [
+    f.purpose,
+    ...(f.behaviors ?? []).map((b) => [b.name, b.condition, b.actor, b.action, b.result].filter(Boolean).join(', ')),
+    ...f.acs.map((a) => `AC${a.num}: ${a.text}`),
+    ...(f.uses ?? []).map((u) => ruleName.get(u) ?? '')
+  ].filter((x) => x && x.trim()).join('\n')
+  for (const s of specs) for (const f of s.features) {
+    if (f.status === '폐기') continue
+    const path = domainPath(domains, s.domainId).join(' › ')
+    out.push({ id: f.id, ref: f.id, label: `${f.name} (${path})`, kind: s.role === 'rule' ? '규칙' : '기능 명세', path, extra: featureText(f) })
+  }
+  out.sort((a, b) => Number(a.kind === '규칙') - Number(b.kind === '규칙'))
   for (const d of domains) out.push({ id: d.id, ref: d.id, label: domainPath(domains, d.id).join(' › '), kind: '도메인' })
   const names = new Map<string, number>()
   for (const d of domains) for (const c of d.model) names.set(c.name, (names.get(c.name) ?? 0) + 1)

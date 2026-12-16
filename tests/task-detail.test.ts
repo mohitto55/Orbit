@@ -41,7 +41,7 @@ beforeEach(() => {
       if (name === 'listTasks') return [structuredClone(task)]
       if (name === 'listInbox' || name === 'dueTasks' || name === 'listDomains' || name === 'snapshotFiles') return []
       if (name === 'updateTask') { task = { ...task, ...args[1] as Partial<Task> }; return structuredClone(task) }
-      if (name === 'taskContext') return { docs: [feature, model].filter((d) => task.links.includes(d.link)), options: [{ id: 'room', label: '방 설정', kind: '도메인' }, { id: 'RVER-F02', label: '이전 방 버전 복원', kind: '기능 명세' }] }
+      if (name === 'taskContext') return { docs: [feature, model].filter((d) => task.links.includes(d.link)), options: [{ id: 'room', label: '방 설정', kind: '도메인' }, { id: 'RVER-F02', label: '이전 방 버전 복원', kind: '기능 명세' }, { id: 'TRG-F01', label: '대화 트리거 저장 (트리거)', path: '트리거', kind: '기능 명세', extra: '저장한다\nAC1: 저장한 트리거는 순서를 보존한다' }] }
       if (name === 'getSettings') return { name: 'p', driftIntervalDays: 7, reminderTime: '09:00', taskAutomations: { ...bound } }
       if (name === 'listPipelines') return [graph('g-review', '사전 검수'), graph('g-start', '구현 시작'), graph('g-spec', '명세 검증', 'spec')]
       if (name === 'setTaskAutomation') { bound[args[0] as string] = args[1] as string; return bound }
@@ -105,6 +105,13 @@ it('연결 문서에서 수용 기준과 모델 소유 경로를 읽고 자료�
 
   await click('연결 해제', host.querySelectorAll('.task-doc')[0])
   expect(called('updateTask').at(-1)).toEqual(['task-0001', { links: ['방 버전 스냅샷', 'room'] }])
+
+  // 기능 명세는 수용 기준 문장으로도 찾고, 찾은 문장을 함께 보여 준다
+  await input(docs.querySelector<HTMLInputElement>('[aria-label="연결할 자료 찾기"]')!, '순서 보존')
+  const found = [...docs.querySelectorAll('.task-link-options button')]
+  expect(found).toHaveLength(1)
+  expect(found[0].querySelector('.task-link-hit')?.textContent).toBe('AC1: 저장한 트리거는 순서를 보존한다')
+  expect(found[0].textContent).toContain('대화 트리거 저장')
 })
 
 it('상세의 본문을 제자리에서 고쳐 저장하고, 저장 전에는 실행하지 않는다', async () => {

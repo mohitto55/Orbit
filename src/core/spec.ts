@@ -241,8 +241,11 @@ export function featureCode(spec: Spec): string {
 export async function addFeature(ctx: Ctx, specId: string, input: { name: string; purpose?: string }): Promise<Spec> {
   const spec = await getSpec(ctx, specId)
   const code = featureCode(spec)
-  const max = spec.features.reduce((m, f) => Math.max(m, Number(f.id.match(/-F(\d+)$/)?.[1] ?? 0)), 0)
-  const id = `${code}-F${String(max + 1).padStart(2, '0')}`
+  // 기능 ID는 프로젝트 전체에서 하나여야 한다. 다른 도메인이 같은 코드를 쓰면 그 번호를 건너뛴다
+  const taken = new Set((await listSpecs(ctx)).flatMap((s) => s.features.map((f) => f.id)))
+  let n = spec.features.reduce((m, f) => Math.max(m, Number(f.id.match(/-F(\d+)$/)?.[1] ?? 0)), 0) + 1
+  while (taken.has(`${code}-F${String(n).padStart(2, '0')}`)) n++
+  const id = `${code}-F${String(n).padStart(2, '0')}`
   const features = [...spec.features, { id, name: input.name, purpose: input.purpose ?? '', acs: [], status: '초안' as const }]
   await writeSpecFeatures(ctx, spec, features, spec.version, spec.acSeq)
   return getSpec(ctx, specId)

@@ -202,7 +202,7 @@ export function NewModelModal({ domains, defaultDomainId, onClose, onCreated }: 
 export function AuthorGuide({ defaultOpen, go }: { defaultOpen: boolean; go: PageProps['go'] }) {
   const routes: { title: string; text: string; action?: () => void }[] = [
     { title: '할 일', text: '모든 작업의 출발점입니다. 제목과 목표를 적고, 할 일을 열어 오른쪽 연결 문서에서 이미 있는 기능, 도메인, 모델을 찾아 연결합니다.' },
-    { title: '기능 명세', text: '사용자가 보게 될 동작이 새로 생기거나 바뀔 때 씁니다. 기능 페이지의 수용 기준 탭에서 상세 동작마다 언제, 누가, 무엇을 하면, 결과를 쓰고 그 동작의 수용 기준을 한 줄에 하나씩 적습니다.', action: () => go('features') },
+    { title: '기능 목록', text: '사용자가 보게 될 동작이 새로 생기거나 바뀔 때 씁니다. 기능 페이지의 기능 명세 탭에서 상세 동작마다 언제, 누가, 무엇을 하면, 결과를 쓰고 그 동작의 수용 기준을 한 줄에 하나씩 적습니다.', action: () => go('features') },
     { title: '모델', text: '새로 다뤄야 할 개념이 생겼을 때 씁니다. 모델은 소유 도메인 한 곳에 속하고, 상세 동작이나 구현 단계에서 모델을 고르다가 바로 만들 수도 있습니다. 문장 안의 [[모델 이름]]은 모델 페이지로 이어집니다.', action: () => go('domains') },
     { title: '현재 구현', text: '코드가 어떤 순서로 모델을 읽고 저장하는지 기능 페이지의 현재 구현 탭에 단계로 적습니다. 각 단계에 담당 함수와 모델을 잇습니다.', action: () => go('features') }
   ]

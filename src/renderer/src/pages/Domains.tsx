@@ -333,7 +333,7 @@ export default function Domains({ refreshKey, focus, reloadBadges, go }: PagePro
                 [
                   ['role', '역할'],
                   ['model', `모델${domain.model.length ? ` ${domain.model.length}` : ''}`],
-                  ['spec', domain.parent ? '규칙 명세' : '기능 명세'],
+                  ['spec', domain.parent ? '규칙 명세' : '기능 목록'],
                   ['design', '설계'],
                   ['history', '변경 이력']
                 ] as [Tab, string][]
@@ -625,7 +625,7 @@ function MapSide(props: {
 
   const specPart = (
     <>
-      <h4>{d.parent ? '규칙 명세' : '기능 명세'}</h4>
+      <h4>{d.parent ? '규칙 명세' : '기능 목록'}</h4>
       {!d.parent && <div className="muted small">기능을 누르면 그 기능이 쓰는 규칙이 있는 하위 도메인이 그래프에서 강조됩니다.</div>}
       <SpecSummary domainId={d.id} domains={domains} specs={specs} statuses={statuses} active={activeFeature} onHighlight={onHighlight} onOpen={(x) => onOpen(x, 'spec')} />
     </>

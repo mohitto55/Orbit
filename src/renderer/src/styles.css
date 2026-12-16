@@ -1363,3 +1363,20 @@ ul.author-uses { margin: 6px 0; padding-left: 18px; display: grid; gap: 4px; }
 .spec-table-more { margin-top: 22px; }
 .spec-table-more > summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 6px 0; }
 .spec-table-more[open] > summary { margin-bottom: 10px; }
+.model-relations { list-style: none; margin: 0 0 8px; padding: 0; }
+.model-relations li { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line-soft); }
+.model-relations input { width: 180px; }
+.model-relations select { flex: 1; max-width: 420px; }
+.feature-rules { margin-top: 26px; }
+.feature-rules h3 { margin: 0 0 8px; }
+.rule-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.rule-list > li { padding: 10px 14px; gap: 10px; }
+.rule-list > li + li { border-top: 1px solid var(--line-soft); }
+.rule-list .row { gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.rule-acs { list-style: none; margin: 6px 0 0; padding: 0 0 0 4px; font-size: 13.5px; }
+.rule-acs li { display: flex; gap: 8px; padding: 2px 0; }
+.rule-acs .markdown p { margin: 0; }
+.task-link-kinds { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+.task-link-kinds .chip.on { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent); }
+.task-link-options button .task-link-hit { grid-column: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-link-options { max-height: 360px; overflow: auto; }
