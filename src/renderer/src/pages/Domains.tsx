@@ -344,7 +344,7 @@ export default function Domains({ refreshKey, focus, reloadBadges, go }: PagePro
             </div>
             {tab === 'role' && <RoleEditor key={domain.id + domain.version} domain={domain} domains={domains} onWiki={openWiki} onSaved={() => { reload(); reloadBadges() }} />}
             {tab === 'model' && <ModelPanel key={domain.id} domain={domain} domains={domains} refreshKey={refreshKey} go={go} onEdit={() => setTab('role')} onSaved={() => { reload(); reloadBadges() }} />}
-            {tab === 'spec' && <SpecTable key={domain.id} domain={domain} refreshKey={refreshKey} onChanged={reloadBadges} />}
+            {tab === 'spec' && <SpecTable key={domain.id} domain={domain} refreshKey={refreshKey} onChanged={reloadBadges} go={go} />}
             {tab === 'design' && <DesignPanel key={domain.id} folder={domain.folder} refreshKey={refreshKey} onChanged={reloadBadges} />}
             {tab === 'history' && <History key={domain.id + domain.version} target={domain.id} />}
           </>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createDomain, listDomains, saveDomain } from '../src/core/domain'
-import { addFeature, createSpec, getSpec, saveFeatures } from '../src/core/spec'
+import { addFeature, attachBehaviors, createSpec, getSpec, parseAcList, renderAcList, saveFeatures, storedBehaviors } from '../src/core/spec'
+import { readMd } from '../src/core/md'
 import { createDesign, listDesigns, saveDesignSteps } from '../src/core/design'
 import { appendConcept, ensureModelSection, parseModel, replaceConcept } from '../src/core/model'
 import { modelUses, parseSpecProposals, resolveTaskLinks } from '../src/core/taskContext'
@@ -33,28 +34,49 @@ describe('작성 흐름', () => {
     expect(parseModel(appendConcept(content, { name: '턴' })).map((c) => c.name)).toEqual(['턴'])
   })
 
-  it('수용 기준마다 상세 동작(언제, 누가, 무엇을, 결과, 모델)을 저장하고 다시 읽는다', async () => {
+  it('상세 동작 하나에 수용 기준 여러 개를 묶어 저장하고 다시 읽는다', async () => {
     const { ctx, spec, version } = await setup()
     const s = await getSpec(ctx, spec.id)
     const f = s.features[0]
     const ref = `${version.id}/방 버전 스냅샷`
-    await saveFeatures(ctx, spec.id, [{ ...f, acs: [
-      { id: 'draft-1', num: 0, text: '설정이 **선택한 버전**과 일치한다\n`restore_version()` 호출 뒤 확인', behavior: { condition: '저장된 버전이 있을 때', actor: '방 관리자', action: '선택한 버전을 복원한다', result: '현재 방에 적용된다', model: ref } },
-      { id: 'draft-2', num: 0, text: '재시도해도 버전이 늘지 않는다', behavior: { condition: '  ', actor: '' } }
+    await saveFeatures(ctx, spec.id, [{ ...f, behaviors: [
+      { condition: '저장된 버전이 있을 때', actor: '방 관리자', action: '선택한 버전을 복원한다', result: '현재 방에 적용된다', model: ref },
+      { condition: '  ', actor: '' },
+      { action: '복원을 다시 시도한다' }
+    ], acs: [
+      { id: 'draft-1', num: 0, text: '설정이 **선택한 버전**과 일치한다', group: 0 },
+      { id: 'draft-2', num: 0, text: '프롬프트와 트리거도 일치한다', group: 0 },
+      { id: 'draft-3', num: 0, text: '재시도해도 버전이 늘지 않는다', group: 2 },
+      { id: 'draft-4', num: 0, text: '아직 동작에 넣지 않은 기준' }
     ] }])
-    const again = await getSpec(ctx, spec.id)
-    const acs = again.features[0].acs
-    expect(acs.map((a) => a.id)).toEqual(['RO-F01-AC1', 'RO-F01-AC2'])
-    expect(acs[0].text).toBe('설정이 **선택한 버전**과 일치한다\n`restore_version()` 호출 뒤 확인')
-    expect(acs[0].behavior).toEqual({ condition: '저장된 버전이 있을 때', actor: '방 관리자', action: '선택한 버전을 복원한다', result: '현재 방에 적용된다', model: ref })
-    // 빈 칸만 있는 동작은 저장하지 않는다
-    expect(acs[1].behavior).toBeUndefined()
+    const again = (await getSpec(ctx, spec.id)).features[0]
+    expect(again.acs.map((a) => [a.id, a.group])).toEqual([['RO-F01-AC1', 0], ['RO-F01-AC2', 0], ['RO-F01-AC3', 1], ['RO-F01-AC4', undefined]])
+    // 빈 칸만 있는 동작은 버리고 뒤 동작의 순번을 당긴다
+    expect(again.behaviors).toEqual([
+      { condition: '저장된 버전이 있을 때', actor: '방 관리자', action: '선택한 버전을 복원한다', result: '현재 방에 적용된다', model: ref },
+      { action: '복원을 다시 시도한다' }
+    ])
+    const { data } = await readMd(spec.file)
+    expect(data.behaviors[f.id][0].acs).toEqual(['RO-F01-AC1', 'RO-F01-AC2'])
 
     // 다른 행을 추가해 표를 다시 써도 상세 동작은 남는다
     await addFeature(ctx, spec.id, { name: '복원 취소' })
-    expect((await getSpec(ctx, spec.id)).features[0].acs[0].behavior?.model).toBe(ref)
+    expect((await getSpec(ctx, spec.id)).features[0].behaviors?.[0].model).toBe(ref)
   })
 
+  it('예전 형식(수용 기준마다 동작 하나)도 동작 목록으로 읽는다', () => {
+    const f = { id: 'RO-F01', name: '복원', purpose: '', status: '초안' as const, acs: [{ id: 'RO-F01-AC1', num: 1, text: 'a' }, { id: 'RO-F01-AC2', num: 2, text: 'b' }] }
+    const read = attachBehaviors(f, { 'RO-F01-AC2': { action: '복원한다', actor: '' } })
+    expect(read.behaviors).toEqual([{ action: '복원한다' }])
+    expect(read.acs.map((a) => a.group)).toEqual([undefined, 0])
+    expect(storedBehaviors(read)).toEqual([{ action: '복원한다', acs: ['RO-F01-AC2'] }])
+  })
+
+  it('수용 기준 목록 Markdown을 한 줄에 하나씩 읽는다', () => {
+    expect(parseAcList('- [ ] 설정이 **일치**한다\n- [x] 트리거도\n  이어지는 줄\n\n1. 번호 목록\n- ')).toEqual(['설정이 **일치**한다', '트리거도 이어지는 줄', '번호 목록'])
+    expect(parseAcList('첫 기준\n\n둘째 기준')).toEqual(['첫 기준', '둘째 기준'])
+    expect(parseAcList(renderAcList(['a', 'b']))).toEqual(['a', 'b'])
+  })
   it('세부 구현의 실행 단계를 본문과 버전을 바꾸지 않고 저장한다', async () => {
     const { ctx, spec, version } = await setup()
     const design = await createDesign(ctx, spec.id, (await getSpec(ctx, spec.id)).features[0].id)
@@ -77,7 +99,7 @@ describe('작성 흐름', () => {
     const { ctx, spec, version, room } = await setup()
     const ref = `${version.id}/방 버전 스냅샷`
     const f = (await getSpec(ctx, spec.id)).features[0]
-    await saveFeatures(ctx, spec.id, [{ ...f, acs: [{ id: 'd', num: 0, text: '일치한다', behavior: { action: '복원한다', model: ref } }] }])
+    await saveFeatures(ctx, spec.id, [{ ...f, behaviors: [{ action: '복원한다', model: ref }], acs: [{ id: 'd', num: 0, text: '일치한다', group: 0 }] }])
     const design = await createDesign(ctx, spec.id, f.id)
     await saveDesignSteps(ctx, design.id, [{ action: '스냅샷을 읽는다', model: ref, operation: '읽기' }])
 
@@ -85,13 +107,13 @@ describe('작성 흐름', () => {
     const specs = [await getSpec(ctx, spec.id)]
     const designs = await listDesigns(ctx)
     expect(modelUses(ref, specs, designs, domains)).toEqual([
-      { kind: 'behavior', domainId: room.id, ownerId: f.id, ownerName: '이전 방 버전 복원', at: `${f.id}-AC1`, text: '복원한다' },
-      { kind: 'step', domainId: room.id, ownerId: design.id, ownerName: design.title, at: '1단계', text: '스냅샷을 읽는다' }
+      { kind: 'behavior', domainId: room.id, ownerId: f.id, ownerName: '이전 방 버전 복원', featureId: f.id, at: '상세 동작 1', text: '복원한다' },
+      { kind: 'step', domainId: room.id, ownerId: design.id, ownerName: design.title, featureId: f.id, at: '1단계', text: '스냅샷을 읽는다' }
     ])
 
     const [feature, model, linkedDesign] = resolveTaskLinks([f.id, ref, design.id], domains, specs, designs)
     if (feature.kind !== 'feature' || model.kind !== 'model' || linkedDesign.kind !== 'design') throw new Error('종류가 다릅니다')
-    expect(feature.acs[0].behavior).toEqual({ action: '복원한다', model: { ref, domainId: version.id, name: '방 버전 스냅샷', path: ['방 설정', '방 버전과 적용'] } })
+    expect(feature.behaviors).toEqual([{ action: '복원한다', model: { ref, domainId: version.id, name: '방 버전 스냅샷', path: ['방 설정', '방 버전과 적용'] }, acs: [{ id: `${f.id}-AC1`, text: '일치한다' }] }])
     expect(model.uses).toHaveLength(2)
     expect(linkedDesign.steps).toEqual([{ action: '스냅샷을 읽는다', operation: '읽기', model: { ref, domainId: version.id, name: '방 버전 스냅샷', path: ['방 설정', '방 버전과 적용'] } }])
   })

@@ -11,12 +11,15 @@ export interface ModelRefView {
   path: string[]
 }
 
+/** 세부 동작 하나와 그 동작에 묶인 수용 기준 */
 export interface LinkedBehavior {
+  name?: string
   condition?: string
   actor?: string
   action?: string
   result?: string
   model?: ModelRefView
+  acs: { id: string; text: string }[]
 }
 
 export interface LinkedStep {
@@ -33,14 +36,16 @@ export interface ModelUse {
   /** 기능 ID 또는 설계 ID */
   ownerId: string
   ownerName: string
-  /** 상세 동작이면 AC ID, 실행 단계면 'N단계' */
+  /** 이 동작이나 단계가 속한 기능 (기능 페이지로 갈 때 쓴다) */
+  featureId?: string
+  /** 상세 동작이면 '상세 동작 N', 실행 단계면 'N단계' */
   at: string
   text: string
 }
 
 /** 할 일 상세의 연결 문서 한 장. 할 일의 links 값 하나가 한 장이 된다. */
 export type LinkedDoc =
-  | { kind: 'feature'; link: string; specId: string; domainId: string; path: string[]; featureId: string; name: string; purpose: string; status: string; acs: { id: string; text: string; behavior?: LinkedBehavior }[]; focusAc?: string; designs: { id: string; title: string }[] }
+  | { kind: 'feature'; link: string; specId: string; domainId: string; path: string[]; featureId: string; name: string; purpose: string; status: string; behaviors: LinkedBehavior[]; /** 모든 수용 기준. 상세 동작에 묶인 것도 함께 있다 */ acs: { id: string; text: string }[]; focusAc?: string; designs: { id: string; title: string }[] }
   | { kind: 'domain'; link: string; domainId: string; path: string[]; role: string; models: string[] }
   | { kind: 'model'; link: string; domainId: string; path: string[]; name: string; conceptKind: string; behavior: string; code: string[]; uses: ModelUse[] }
   | { kind: 'design'; link: string; designId: string; domainId?: string; path: string[]; title: string; summary: string; steps: LinkedStep[] }
@@ -57,13 +62,13 @@ export function resolveModelRef(domains: Domain[], ref: string | undefined): Mod
 
 export function modelUses(ref: string, specs: Spec[], designs: Design[], domains: Domain[]): ModelUse[] {
   const out: ModelUse[] = []
-  for (const s of specs) for (const f of s.features) for (const a of f.acs) {
-    if (a.behavior?.model === ref) out.push({ kind: 'behavior', domainId: s.domainId, ownerId: f.id, ownerName: f.name, at: a.id, text: a.behavior.action || a.text })
-  }
+  for (const s of specs) for (const f of s.features) (f.behaviors ?? []).forEach((b, i) => {
+    if (b.model === ref) out.push({ kind: 'behavior', domainId: s.domainId, ownerId: f.id, ownerName: f.name, featureId: f.id, at: `상세 동작 ${i + 1}`, text: b.name || b.action || f.acs.find((a) => a.group === i)?.text || '' })
+  })
   for (const d of designs) (d.steps ?? []).forEach((step, i) => {
     if (step.model !== ref) return
     const domainId = domains.find((x) => x.folder === d.folder)?.id
-    if (domainId) out.push({ kind: 'step', domainId, ownerId: d.id, ownerName: d.title, at: `${i + 1}단계`, text: step.action })
+    if (domainId) out.push({ kind: 'step', domainId, ownerId: d.id, ownerName: d.title, ...(d.basedOn[0]?.feature ? { featureId: d.basedOn[0].feature } : {}), at: `${i + 1}단계`, text: step.action })
   })
   return out
 }
@@ -105,7 +110,7 @@ export function resolveTaskLinks(links: string[], domains: Domain[], specs: Spec
       for (const feature of spec.features) {
         const ac = feature.acs.find((a) => a.id === link)
         if (feature.id !== link && !ac) continue
-        found = { kind: 'feature', link, specId: spec.id, domainId: spec.domainId, path: domainPath(domains, spec.domainId), featureId: feature.id, name: feature.name, purpose: feature.purpose, status: feature.status, acs: feature.acs.map((a) => ({ id: a.id, text: a.text, ...(a.behavior ? { behavior: { ...a.behavior, model: resolveModelRef(domains, a.behavior.model) } } : {}) })), focusAc: ac?.id, designs: designsFor(feature.id) }
+        found = { kind: 'feature', link, specId: spec.id, domainId: spec.domainId, path: domainPath(domains, spec.domainId), featureId: feature.id, name: feature.name, purpose: feature.purpose, status: feature.status, behaviors: (feature.behaviors ?? []).map((b, i) => ({ ...b, model: resolveModelRef(domains, b.model), acs: feature.acs.filter((a) => a.group === i).map((a) => ({ id: a.id, text: a.text })) })), acs: feature.acs.map((a) => ({ id: a.id, text: a.text })), focusAc: ac?.id, designs: designsFor(feature.id) }
         break
       }
       if (found) break
@@ -193,7 +198,7 @@ export interface LinkOption {
 
 export function taskLinkOptions(domains: Domain[], specs: Spec[], designs: Design[]): LinkOption[] {
   const out: LinkOption[] = []
-  for (const s of specs) for (const f of s.features) if (f.status !== '폐기') out.push({ id: f.id, ref: f.id, label: `${f.name} (${domainPath(domains, s.domainId).join(' › ')})`, kind: '기능 명세', extra: f.acs.map((a) => `${a.text} ${a.behavior?.action ?? ''}`).join(' ') })
+  for (const s of specs) for (const f of s.features) if (f.status !== '폐기') out.push({ id: f.id, ref: f.id, label: `${f.name} (${domainPath(domains, s.domainId).join(' › ')})`, kind: '기능 명세', extra: [...f.acs.map((a) => a.text), ...(f.behaviors ?? []).map((b) => `${b.name ?? ''} ${b.action ?? ''}`)].join(' ') })
   for (const d of domains) out.push({ id: d.id, ref: d.id, label: domainPath(domains, d.id).join(' › '), kind: '도메인' })
   const names = new Map<string, number>()
   for (const d of domains) for (const c of d.model) names.set(c.name, (names.get(c.name) ?? 0) + 1)

@@ -13,7 +13,7 @@ const featureIds = () => [...host.querySelectorAll('[data-feature-id]')].map((ro
 const row = (id: string) => host.querySelector<HTMLElement>(`[data-feature-id="${id}"]`)!
 const acs = (id: string) => [...row(id).querySelectorAll<HTMLElement>('[data-ac-id]')]
 const acIds = (id: string) => acs(id).map((ac) => ac.dataset.acId)
-const mount = () => act(async () => root.render(createElement(SpecTable, { domain, refreshKey: 0, onChanged() {} })))
+const mount = () => act(async () => root.render(createElement(SpecTable, { domain, refreshKey: 0, onChanged() {}, go() {} })))
 
 async function click(label: string, scope: ParentNode = host) {
   const button = [...scope.querySelectorAll('button')].find((b) => b.textContent?.trim() === label || b.getAttribute('aria-label') === label)!

@@ -6,9 +6,8 @@ import { History } from './Domains'
 import { RunButton, SourceRuns } from '../Automation'
 import { matchesSearch } from '../SourcePicker'
 import { EmojiPicker } from '../EmojiPicker'
-import { LiveMarkdownEditor } from '../LiveMarkdownEditor'
-import { MarkdownHelp, ModelPicker } from '../Authoring'
-import type { AC, Behavior } from '../types'
+import { BehaviorList, MarkdownHelp, domainPath } from '../Authoring'
+import type { PageProps } from '../App'
 
 type OrderItem = { featureId: string; acId?: string }
 type DropTarget = OrderItem & { position: 'before' | 'after' }
@@ -22,7 +21,7 @@ function moveItem<T extends { id: string }>(items: T[], id: string, targetId: st
   return next
 }
 
-export default function SpecTable({ domain, refreshKey, onChanged }: { domain: Domain; refreshKey: number; onChanged: () => void }) {
+export default function SpecTable({ domain, refreshKey, onChanged, go }: { domain: Domain; refreshKey: number; onChanged: () => void; go: PageProps['go'] }) {
   const [specs, reload] = useLoad(() => api.listSpecs(), [refreshKey])
   const spec = specs?.find((s) => s.domainId === domain.id)
   const [status, reloadStatus] = useLoad(() => (spec ? api.specStatus(spec.id) : Promise.resolve(null)), [spec?.id, spec?.version, refreshKey])
@@ -153,11 +152,12 @@ export default function SpecTable({ domain, refreshKey, onChanged }: { domain: D
   }
 
   const ownDesigns = (designs ?? []).filter((d) => d.folder === spec.folder)
-  // 루트의 기능 명세: 아래 하위 도메인들의 규칙 명세에서 쓰는 규칙을 고른다
+  // 기능 명세: 아래 하위 도메인의 규칙을 먼저, 다른 도메인의 규칙도 고를 수 있다
   const under = new Set<string>()
   const walk = (id: string) => (domains ?? []).filter((d) => d.parent === id).forEach((d) => (under.add(d.id), walk(d.id)))
   walk(domain.id)
-  const ruleSpecs = spec.role === 'feature' ? specs.filter((s) => under.has(s.domainId)) : []
+  const others = specs.filter((s) => s.id !== spec.id)
+  const ruleSpecs = spec.role === 'feature' ? [...others.filter((s) => under.has(s.domainId)), ...others.filter((s) => !under.has(s.domainId))] : []
   const ruleName = (id: string) => {
     for (const s of ruleSpecs) {
       for (const f of s.features) {
@@ -262,11 +262,11 @@ export default function SpecTable({ domain, refreshKey, onChanged }: { domain: D
                         aria-controls={`behaviors-${f.id}`}
                         onClick={() => setOpened((o) => (o.includes(f.id) ? o.filter((x) => x !== f.id) : [...o, f.id]))}
                       >
-                        {opened.includes(f.id) ? '상세 동작 접기' : `상세 동작 ${f.acs.length}개 펼치기`}
+                        {opened.includes(f.id) ? '상세 동작 접기' : f.behaviors?.length ? `상세 동작 ${f.behaviors.length}개 보기` : '상세 동작 보기'}
                       </button>
                     </td>
                     <td>
-                      <textarea rows={1} className="autogrow" value={f.purpose} onChange={(e) => update(i, { purpose: e.target.value })} />
+                      <textarea rows={1} className="autogrow spec-purpose" aria-label={`${f.name} 목적`} value={f.purpose} onChange={(e) => update(i, { purpose: e.target.value })} />
                     </td>
                     <td>
                       {f.acs.map((a, k) => {
@@ -338,15 +338,7 @@ export default function SpecTable({ domain, refreshKey, onChanged }: { domain: D
                   opened.includes(f.id) && (
                     <tr key={`${f.id}-behaviors`} className="spec-behaviors-row">
                       <td colSpan={showUses ? 8 : 7} id={`behaviors-${f.id}`}>
-                        <BehaviorPanel
-                          feature={f}
-                          domains={domains ?? []}
-                          domainId={domain.id}
-                          documentPath={spec.file}
-                          onChange={(acs) => update(i, { acs })}
-                          onAdd={() => update(i, { acs: [...f.acs, { id: `draft-ac-${++nextDraftAc.current}`, num: 0, text: '' }] })}
-                          onModelCreated={() => { reloadDomains(); onChanged() }}
-                        />
+                        <BehaviorPanel feature={f} domains={domains ?? []} go={go} />
                       </td>
                     </tr>
                   )
@@ -433,71 +425,29 @@ function RulePicker({ ruleSpecs, domains, value, onClose, onPick }: { ruleSpecs:
   )
 }
 
-/**
- * 상세 동작: 수용 기준 하나를 언제, 누가, 무엇을 하면, 어떤 결과가 생기는지로 풀어 쓴다.
- * 수용 기준 문장은 표의 같은 칸과 이어져 있고, 동작에서 읽거나 바꾸는 모델을 고를 수 있다.
- */
-function BehaviorPanel({ feature, domains, domainId, documentPath, onChange, onAdd, onModelCreated }: {
-  feature: Feature
-  domains: Domain[]
-  domainId: string
-  documentPath: string
-  onChange: (acs: AC[]) => void
-  onAdd: () => void
-  onModelCreated: () => void
-}) {
-  const set = (k: number, patch: Partial<Behavior>) =>
-    onChange(feature.acs.map((a, m) => {
-      if (m !== k) return a
-      const merged: Behavior = { ...a.behavior, ...patch }
-      for (const key of Object.keys(merged) as (keyof Behavior)[]) if (!merged[key]) delete merged[key]
-      const { behavior: _old, ...rest } = a
-      return Object.keys(merged).length ? { ...rest, behavior: merged } : rest
-    }))
-  const setText = (k: number, text: string) => onChange(feature.acs.map((a, m) => (m === k ? { ...a, text } : a)))
-  const fields: [keyof Behavior, string, string][] = [
-    ['condition', '언제', '저장된 버전이 있을 때'],
-    ['actor', '누가', '방 관리자'],
-    ['action', '무엇을 하면', '목록에서 이전 버전을 선택해 복원한다'],
-    ['result', '어떤 결과가 생기나요', '선택한 설정이 현재 방에 적용된다']
-  ]
+/** 표 아래에 펼치는 상세 동작. 여기서는 읽기만 하고 고치는 곳은 작성 화면 하나다 */
+function BehaviorPanel({ feature, domains, go }: { feature: Feature; domains: Domain[]; go: PageProps['go'] }) {
+  const model = (ref?: string) => {
+    if (!ref) return undefined
+    const at = ref.indexOf('/')
+    const domainId = ref.slice(0, at), name = ref.slice(at + 1)
+    const found = at > 0 && domains.some((d) => d.id === domainId && d.model.some((c) => c.name === name))
+    return found ? { ref, domainId, name, path: domainPath(domains, domainId) } : { ref, name: ref, path: [] }
+  }
+  const behaviors = feature.behaviors ?? []
+  const items = behaviors.map((b, i) => ({ ...b, model: model(b.model), acs: feature.acs.filter((a) => a.group === i && a.text.trim()) }))
+  const loose = feature.acs.filter((a) => (a.group === undefined || !behaviors[a.group]) && a.text.trim())
+  const saved = !feature.id.startsWith('draft')
   return (
     <div className="behaviors" aria-label={`${feature.name} 상세 동작`}>
-      <p className="small muted">
-        각 동작은 언제, 누가, 무엇을 하면, 어떤 결과가 생기는지와 수용 기준으로 씁니다. 수용 기준은 한 동작에 하나씩 적어 검수 때 하나씩 확인합니다.
-      </p>
-      {feature.acs.length === 0 && <p className="small muted">아직 상세 동작이 없습니다. 아래 버튼으로 추가하세요.</p>}
-      {feature.acs.map((a, k) => (
-        <fieldset key={a.id} className="behavior" data-behavior-id={a.id}>
-          <legend>
-            상세 동작 {k + 1} <span className="mono small muted">AC{a.num || '+'}</span>
-          </legend>
-          <div className="behavior-grid">
-            {fields.map(([key, label, example]) => (
-              <label key={key} className="behavior-field">
-                <span>{label}</span>
-                <input value={a.behavior?.[key] ?? ''} placeholder={`예: ${example}`} onChange={(e) => set(k, { [key]: e.target.value })} />
-              </label>
-            ))}
-            <div className="behavior-field wide">
-              <LiveMarkdownEditor label="수용 기준" value={a.text} onChange={(v) => setText(k, v)} documentPath={documentPath} />
-            </div>
-            <div className="behavior-field wide">
-              <span>이 동작에서 참조하는 모델</span>
-              <ModelPicker
-                domains={domains}
-                label={`상세 동작 ${k + 1}에서 참조하는 모델`}
-                value={a.behavior?.model}
-                defaultDomainId={domainId}
-                onChange={(model) => set(k, { model })}
-                onCreated={onModelCreated}
-              />
-            </div>
-          </div>
-        </fieldset>
-      ))}
-      <button type="button" className="small ghost" onClick={onAdd}>+ 상세 동작</button>
-      <p className="small muted">고친 내용은 아래 표 저장을 눌러야 명세에 남습니다.</p>
+      {behaviors.length === 0 && <p className="small muted">아직 상세 동작이 없습니다. 기능 페이지에서 동작마다 언제, 누가, 무엇을 하면, 어떤 결과가 생기는지와 그 동작의 수용 기준을 씁니다.</p>}
+      <BehaviorList items={items} loose={behaviors.length ? loose : []} go={go} openAll />
+      {saved && (
+        <p className="small">
+          <button className="link" onClick={() => go('features', `${feature.id}#acs`)}>기능 페이지에서 상세 동작 고치기</button>
+          <span className="muted"> 표에서 고친 내용은 먼저 저장해야 기능 페이지에 보입니다.</span>
+        </p>
+      )}
     </div>
   )
 }

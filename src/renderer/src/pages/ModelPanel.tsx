@@ -85,7 +85,7 @@ export default function ModelPanel({ domain, domains, refreshKey, go, onEdit, on
             return (
               <div key={c.name} className="concept" data-concept={c.name}>
                 <div className="row between">
-                  <b>{c.name}</b>
+                  <button className="link concept-open" onClick={() => go('model', `${domain.id}/${c.name}`)}><b>{c.name}</b></button>
                   {c.kind && <Badge>{c.kind}</Badge>}
                 </div>
                 <div className="concept-row">
@@ -146,7 +146,7 @@ export default function ModelPanel({ domain, domains, refreshKey, go, onEdit, on
                     <ul className="model-uses">
                       {uses.map((u) => (
                         <li key={`${u.kind}-${u.ownerId}-${u.at}`}>
-                          <button className="link small" onClick={() => go('domains', `${u.domainId}#${u.kind === 'behavior' ? 'spec' : 'design'}`)}>
+                          <button className="link small" onClick={() => (u.featureId ? go('features', `${u.featureId}#${u.kind === 'behavior' ? 'acs' : 'impl'}`) : go('domains', `${u.domainId}#design`))}>
                             {u.kind === 'behavior' ? '기능 명세' : '세부 구현'} {u.ownerName}
                           </button>
                           <span className="small muted"> {u.at}: {u.text}</span>

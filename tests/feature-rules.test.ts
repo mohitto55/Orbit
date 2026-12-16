@@ -55,10 +55,12 @@ describe('루트 기능 명세 / 하위 규칙 명세', () => {
     expect(sub.content).not.toContain('## 호출 순서')
   })
 
-  it('자기 아래가 아닌 도메인의 규칙은 쓸 수 없다', async () => {
+  it('다른 도메인의 규칙도 쓸 수 있고, 없는 규칙은 쓸 수 없다', async () => {
     const { ctx, features, other } = await setup()
     const [f] = features.features
-    await expect(saveFeatures(ctx, features.id, [{ ...f, uses: [other.features[0].id] }], null)).rejects.toThrow(/아래 규칙이 아닙니다/)
+    const saved = await saveFeatures(ctx, features.id, [{ ...f, uses: [other.features[0].id] }], null)
+    expect(saved.spec.features[0].uses).toEqual([other.features[0].id])
+    await expect(saveFeatures(ctx, features.id, [{ ...f, uses: ['NO-F99'] }], null)).rejects.toThrow(/찾을 수 없는 규칙입니다/)
   })
 
   it('쓰는 규칙이 크게 바뀌면 루트 기능 명세에 확인 항목이 생기고, 안 쓰는 규칙이 바뀌면 생기지 않는다', async () => {

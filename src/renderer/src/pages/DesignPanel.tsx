@@ -124,7 +124,7 @@ const emptyStep = (): DesignStep => ({ action: '' })
  * 실행 단계: 실제 실행 순서대로 단계를 적고, 각 단계에서 읽거나 바꾸는 모델과 담당 함수를 잇는다.
  * 모델이 없으면 그 자리에서 만들어 바로 잇는다. 본문과 따로 저장하며 설계 버전은 그대로다.
  */
-function StepsEditor({ design, onSaved }: { design: DesignWithStale; onSaved: () => void }) {
+export function StepsEditor({ design, onSaved }: { design: DesignWithStale; onSaved: () => void }) {
   const saved = design.steps ?? []
   const [steps, setSteps] = useState<DesignStep[]>(saved.length ? saved : [emptyStep()])
   const [domains, reloadDomains] = useLoad(() => api.listDomains() as Promise<Domain[]>, [])

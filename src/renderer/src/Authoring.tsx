@@ -5,6 +5,8 @@ import type { Domain } from './types'
 import { CONCEPT_KINDS } from './types'
 import { Modal, errorToast, toast } from './ui'
 import { LiveMarkdownEditor } from './LiveMarkdownEditor'
+import { Markdown } from './Markdown'
+import type { ModelRefView } from '../../core/taskContext'
 
 /**
  * 작성 화면 공통 부품.
@@ -195,15 +197,14 @@ export function NewModelModal({ domains, defaultDomainId, onClose, onCreated }: 
 
 /**
  * 작성 안내: 할 일에 원하는 결과를 먼저 적고, 이미 있는 자료는 연결하고, 새로 결정한 내용만 문서에 추가한다.
- * 각 항목은 그 작성 화면으로 바로 간다.
+ * 각 항목은 그 내용을 적는 페이지로 바로 간다.
  */
 export function AuthorGuide({ defaultOpen, go }: { defaultOpen: boolean; go: PageProps['go'] }) {
-  const routes: { title: string; text: string; action: () => void }[] = [
-    { title: '할 일 작성', text: '모든 작업의 출발점입니다. 제목과 목표만 있으면 저장되고, 명세나 모델은 나중에 연결해도 됩니다.', action: () => go('author', 'task') },
-    { title: '기존 자료 연결', text: '할 일 제목을 눌러 상세를 열고 오른쪽 자료 연결에서 이미 있는 기능 명세, 도메인, 모델, 설계를 찾아 연결합니다.', action: () => go('author', 'link') },
-    { title: '기능 명세 작성', text: '사용자가 보게 될 동작이 새로 생기거나 바뀔 때만 씁니다. 기능마다 상세 동작을 펼쳐 언제, 누가, 무엇을 하면, 결과, 수용 기준을 적습니다.', action: () => go('author', 'spec') },
-    { title: '도메인, 모델 작성', text: '새로 다뤄야 할 개념이 생겼을 때만 씁니다. 모델은 소유 도메인 한 곳에 속하고, 상세 동작이나 실행 단계에서 바로 만들 수도 있습니다.', action: () => go('author', 'model') },
-    { title: '세부 구현 작성', text: '코드가 어떤 순서로 모델을 읽고 저장하는지 실행 단계로 적습니다. 각 단계에 모델과 담당 함수를 잇습니다.', action: () => go('author', 'implementation') }
+  const routes: { title: string; text: string; action?: () => void }[] = [
+    { title: '할 일', text: '모든 작업의 출발점입니다. 제목과 목표를 적고, 할 일을 열어 오른쪽 연결 문서에서 이미 있는 기능, 도메인, 모델을 찾아 연결합니다.' },
+    { title: '기능 명세', text: '사용자가 보게 될 동작이 새로 생기거나 바뀔 때 씁니다. 기능 페이지의 수용 기준 탭에서 상세 동작마다 언제, 누가, 무엇을 하면, 결과를 쓰고 그 동작의 수용 기준을 한 줄에 하나씩 적습니다.', action: () => go('features') },
+    { title: '모델', text: '새로 다뤄야 할 개념이 생겼을 때 씁니다. 모델은 소유 도메인 한 곳에 속하고, 상세 동작이나 구현 단계에서 모델을 고르다가 바로 만들 수도 있습니다. 문장 안의 [[모델 이름]]은 모델 페이지로 이어집니다.', action: () => go('domains') },
+    { title: '현재 구현', text: '코드가 어떤 순서로 모델을 읽고 저장하는지 기능 페이지의 현재 구현 탭에 단계로 적습니다. 각 단계에 담당 함수와 모델을 잇습니다.', action: () => go('features') }
   ]
   return (
     <details className="author-guide" open={defaultOpen}>
@@ -214,13 +215,91 @@ export function AuthorGuide({ defaultOpen, go }: { defaultOpen: boolean; go: Pag
         <dt>목표 예시</dt><dd>방 관리자가 저장된 버전을 선택해 현재 방에 다시 적용한다.</dd>
       </dl>
       <ul className="author-routes">
-        {routes.map((r, i) => (
+        {routes.map((r) => (
           <li key={r.title}>
-            <button className="link" onClick={r.action}>{r.title}</button>
+            {r.action ? <button className="link" onClick={r.action}>{r.title}</button> : <strong>{r.title}</strong>}
             <p className="small muted">{r.text}</p>
           </li>
         ))}
       </ul>
     </details>
+  )
+}
+/** 읽기 전용으로 보여줄 상세 동작 하나와 그 동작의 수용 기준 */
+export interface BehaviorItem {
+  name?: string
+  condition?: string
+  actor?: string
+  action?: string
+  result?: string
+  model?: ModelRefView
+  acs: { id: string; text: string }[]
+}
+
+/**
+ * 시안의 기능 상세처럼 번호 붙은 상세 동작을 펼쳐 보여준다.
+ * 동작 안에 동작 조건, 주체, 행동, 결과와 그 동작을 검수하는 수용 기준 목록이 함께 있다.
+ */
+export function BehaviorList({ items, loose = [], go, openAll = false, focusAc }: {
+  items: BehaviorItem[]
+  loose?: { id: string; text: string }[]
+  go: PageProps['go']
+  openAll?: boolean
+  focusAc?: string
+}) {
+  const acNo = (id: string) => id.match(/-AC(\d+)$/)?.[1]
+  const acList = (acs: { id: string; text: string }[]) => (
+    <ul className="behavior-acs">
+      {acs.map((a) => (
+        <li key={a.id} className={a.id === focusAc ? 'focus' : undefined} data-ac-id={a.id}>
+          <span className="behavior-ac-box" aria-hidden="true" />
+          <Markdown source={a.text} className="behavior-ac-text" />
+          {acNo(a.id) && <span className="mono small muted">AC{acNo(a.id)}</span>}
+        </li>
+      ))}
+    </ul>
+  )
+  return (
+    <div className="behavior-list">
+      {items.length > 0 && (
+        <ol>
+          {items.map((b, i) => (
+            <li key={i}>
+              <details open={openAll || i === 0 || b.acs.some((a) => a.id === focusAc)}>
+                <summary>
+                  <span className="behavior-no">{i + 1}</span>
+                  <span className="behavior-title">{b.name || b.action || `상세 동작 ${i + 1}`}</span>
+                  <span className="small muted">수용 기준 {b.acs.length}개</span>
+                </summary>
+                <dl>
+                  {b.condition && <><dt>동작 조건</dt><dd>{b.condition}</dd></>}
+                  {b.actor && <><dt>주체</dt><dd>{b.actor}</dd></>}
+                  {b.action && b.name && <><dt>행동</dt><dd>{b.action}</dd></>}
+                  {b.result && <><dt>결과</dt><dd>{b.result}</dd></>}
+                  {b.model && (
+                    <>
+                      <dt>참조 모델</dt>
+                      <dd>
+                        {b.model.domainId
+                          ? <button className="link" title={[...b.model.path, b.model.name].join(' › ')} onClick={() => go('model', b.model!.ref)}>{b.model.name}</button>
+                          : <span className="bad-text" title="모델 표에서 찾지 못했습니다">{b.model.ref} (없는 모델)</span>}
+                      </dd>
+                    </>
+                  )}
+                  <dt>수용 기준</dt>
+                  <dd>{b.acs.length ? acList(b.acs) : <span className="muted">아직 없습니다</span>}</dd>
+                </dl>
+              </details>
+            </li>
+          ))}
+        </ol>
+      )}
+      {loose.length > 0 && (
+        <div className="behavior-loose">
+          <p className="small muted">{items.length ? '상세 동작에 넣지 않은 수용 기준' : '수용 기준'}</p>
+          {acList(loose)}
+        </div>
+      )}
+    </div>
   )
 }

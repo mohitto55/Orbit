@@ -10,8 +10,8 @@ test('검수 응답의 명세 변경안을 연결 문서 카드에서 지금과 
   const spec = await invoke<{ id: string; file: string }>('createSpec', domain.id)
   const added = await invoke<{ features: { id: string; name: string; purpose: string; status: string; acs: unknown[] }[] }>('addFeature', spec.id, { name: '이전 방 버전 복원' })
   const feature = added.features[0]
-  await invoke('saveFeatures', spec.id, [{ ...feature, acs: [
-    { id: 'a', num: 0, text: '설정이 선택한 버전과 일치한다', behavior: { action: '선택한 버전을 복원한다' } },
+  await invoke('saveFeatures', spec.id, [{ ...feature, behaviors: [{ action: '선택한 버전을 복원한다' }], acs: [
+    { id: 'a', num: 0, text: '설정이 선택한 버전과 일치한다', group: 0 },
     { id: 'b', num: 0, text: '프롬프트도 복원한다' }
   ] }], null)
   // Print 그래프는 할 일 본문을 그대로 응답으로 남긴다: 본문에 변경안 블록을 넣어 검수 응답처럼 쓴다
@@ -45,6 +45,6 @@ test('검수 응답의 명세 변경안을 연결 문서 카드에서 지금과 
   const saved = await readMd(spec.file)
   expect(saved.content).not.toContain('프롬프트도 복원한다')
   // 번호가 같은 수용 기준의 상세 동작은 남는다
-  expect(saved.data.behaviors[`${feature.id}-AC1`]).toEqual({ action: '선택한 버전을 복원한다' })
-  await expect(detail.locator('.task-doc').first().locator('.task-acs')).toContainText('대화 트리거도 복원한다')
+  expect(saved.data.behaviors[feature.id]).toEqual([{ action: '선택한 버전을 복원한다', acs: [`${feature.id}-AC1`] }])
+  await expect(detail.locator('.task-doc').first().locator('.behavior-list')).toContainText('대화 트리거도 복원한다')
 })

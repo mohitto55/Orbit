@@ -8,11 +8,13 @@ import { normalizeEmoji } from './emoji'
 export type FeatureStatus = '초안' | '활성' | '폐기'
 
 /**
- * 상세 동작: 수용 기준 하나를 언제, 누가, 무엇을 하면, 어떤 결과가 생기는지로 풀어 쓴 것.
- * 표에는 수용 기준 문장만 두고, 나머지는 명세 머리말의 `behaviors`에 AC ID로 저장한다.
+ * 세부 동작: 기능을 이루는 사용자 행동 하나. 언제, 누가, 무엇을 하면, 어떤 결과가 생기는지 쓰고
+ * 그 동작을 검수할 수용 기준 여러 개를 묶는다 (AC의 `group`이 동작의 순번).
+ * 표에는 수용 기준 문장만 두고, 동작은 명세 머리말의 `behaviors`에 기능 ID별 목록으로 저장한다.
  * `model`은 이 동작에서 읽거나 바꾸는 모델 (`도메인id/개념 이름`).
  */
 export interface Behavior {
+  name?: string
   condition?: string
   actor?: string
   action?: string
@@ -20,7 +22,7 @@ export interface Behavior {
   model?: string
 }
 
-export const BEHAVIOR_FIELDS = ['condition', 'actor', 'action', 'result', 'model'] as const
+export const BEHAVIOR_FIELDS = ['name', 'condition', 'actor', 'action', 'result', 'model'] as const
 
 export function cleanBehavior(b: Behavior | undefined): Behavior | undefined {
   if (!b) return undefined
@@ -36,7 +38,8 @@ export interface AC {
   id: string
   num: number
   text: string
-  behavior?: Behavior
+  /** 이 수용 기준이 속한 세부 동작의 순번 (feature.behaviors의 위치) */
+  group?: number
 }
 
 export interface Feature {
@@ -46,6 +49,8 @@ export interface Feature {
   purpose: string
   acs: AC[]
   status: FeatureStatus
+  /** 세부 동작. 수용 기준은 `group`으로 이 목록의 동작에 속한다 */
+  behaviors?: Behavior[]
   /** 루트 도메인의 기능이 쓰는 하위 도메인 규칙 (규칙 명세의 기능 ID 또는 AC ID) */
   uses?: string[]
 }
@@ -166,14 +171,8 @@ async function loadSpec(ctx: Ctx, domain: Domain): Promise<Spec | null> {
   if (!(await exists(file))) return null
   const { data, content } = await readMd(file)
   const uses: Record<string, string[]> = data.uses ?? {}
-  const behaviors: Record<string, Behavior> = data.behaviors && typeof data.behaviors === 'object' ? data.behaviors : {}
-  const features = parseSpecTable(content).features.map((f) => {
-    const acs = f.acs.map((a) => {
-      const behavior = cleanBehavior(behaviors[a.id])
-      return behavior ? { ...a, behavior } : a
-    })
-    return { ...f, acs, ...(uses[f.id]?.length ? { uses: uses[f.id] } : {}) }
-  })
+  const stored: Record<string, unknown> = data.behaviors && typeof data.behaviors === 'object' ? data.behaviors : {}
+  const features = parseSpecTable(content).features.map((f) => ({ ...attachBehaviors(f, stored), ...(uses[f.id]?.length ? { uses: uses[f.id] } : {}) }))
   const role: SpecRole = domain.parent ? 'rule' : 'feature'
   return {
     id: data.id ?? `spec-${folder}`,
@@ -249,13 +248,63 @@ export async function addFeature(ctx: Ctx, specId: string, input: { name: string
   return getSpec(ctx, specId)
 }
 
+/**
+ * 머리말의 세부 동작을 기능에 붙인다. `behaviors[기능 ID]`는 동작 목록이고 각 동작의 `acs`가 묶인 AC ID다.
+ * 예전 형식(`behaviors[AC ID]`에 동작 하나)은 수용 기준마다 동작 하나로 읽는다.
+ */
+export function attachBehaviors(f: Feature, stored: Record<string, unknown>): Feature {
+  const behaviors: Behavior[] = []
+  const group = new Map<string, number>()
+  const list = stored[f.id]
+  if (Array.isArray(list)) for (const item of list) {
+    if (!item || typeof item !== 'object') continue
+    const b = cleanBehavior(item as Behavior) ?? {}
+    const acIds = Array.isArray((item as { acs?: unknown }).acs) ? ((item as { acs: unknown[] }).acs.filter((x) => typeof x === 'string') as string[]) : []
+    for (const id of acIds) if (!group.has(id)) group.set(id, behaviors.length)
+    behaviors.push(b)
+  }
+  for (const a of f.acs) {
+    const legacy = stored[a.id]
+    if (group.has(a.id) || !legacy || typeof legacy !== 'object' || Array.isArray(legacy)) continue
+    const b = cleanBehavior(legacy as Behavior)
+    if (!b) continue
+    group.set(a.id, behaviors.length)
+    behaviors.push(b)
+  }
+  const acs = f.acs.map((a) => (group.has(a.id) ? { ...a, group: group.get(a.id)! } : a))
+  return behaviors.length ? { ...f, acs, behaviors } : { ...f, acs }
+}
+
+/** 기능의 세부 동작을 머리말 형식으로. 내용도 수용 기준도 없는 동작은 버린다 */
+export function storedBehaviors(f: Feature): (Behavior & { acs: string[] })[] {
+  return (f.behaviors ?? []).flatMap((b, i) => {
+    const acs = f.acs.filter((a) => a.group === i).map((a) => a.id)
+    const clean = cleanBehavior(b)
+    return clean || acs.length ? [{ ...clean, acs }] : []
+  })
+}
+
+/** 비어 있는 세부 동작을 빼고 수용 기준의 동작 순번을 다시 맞춘다 */
+function compactBehaviors(behaviors: Behavior[] | undefined, acs: AC[]): { behaviors: Behavior[]; acs: AC[] } {
+  const keep: number[] = []
+  ;(behaviors ?? []).forEach((b, i) => { if (cleanBehavior(b) || acs.some((a) => a.group === i)) keep.push(i) })
+  return {
+    behaviors: keep.map((i) => cleanBehavior(behaviors![i]) ?? {}),
+    acs: acs.map((a) => {
+      const { group, ...rest } = a
+      const at = group === undefined ? -1 : keep.indexOf(group)
+      return at >= 0 ? { ...rest, group: at } : rest
+    })
+  }
+}
+
 async function writeSpecFeatures(ctx: Ctx, spec: Spec, features: Feature[], version: number, acSeq: Record<string, number>, basedOn = spec.basedOn) {
   const { data, content } = await readMd(spec.file)
   const uses = Object.fromEntries(features.filter((f) => f.uses?.length).map((f) => [f.id, f.uses]))
-  const behaviors = Object.fromEntries(features.flatMap((f) => f.acs.flatMap((a) => {
-    const b = cleanBehavior(a.behavior)
-    return b ? [[a.id, b]] : []
-  })))
+  const behaviors = Object.fromEntries(features.flatMap((f) => {
+    const list = storedBehaviors(f)
+    return list.length ? [[f.id, list]] : []
+  }))
   const { uses: _old, behaviors: _oldBehaviors, ...rest } = data
   await writeMd(spec.file, {
     ...rest, version, acSeq, basedOn,
@@ -308,20 +357,21 @@ export async function saveFeatures(
   const features: Feature[] = input.map((f) => {
     const icon = normalizeEmoji(f.icon)
     let seq = Math.max(acSeq[f.id] ?? 0, ...f.acs.map((a) => a.num || 0), 0)
-    const acs = f.acs
+    const numbered = f.acs
       .filter((a) => a.text.trim())
-      .map((a) => {
+      .map((a): AC => {
         const num = a.num > 0 ? a.num : ++seq
-        const behavior = cleanBehavior(a.behavior)
-        return { id: `${f.id}-AC${num}`, num, text: a.text.trim(), ...(behavior ? { behavior } : {}) }
+        const group = typeof a.group === 'number' && a.group >= 0 ? a.group : undefined
+        return { id: `${f.id}-AC${num}`, num, text: a.text.trim(), ...(group !== undefined ? { group } : {}) }
       })
-    acSeq[f.id] = Math.max(seq, ...acs.map((a) => a.num), 0)
+    acSeq[f.id] = Math.max(seq, ...numbered.map((a) => a.num), 0)
+    const { behaviors, acs } = compactBehaviors(f.behaviors, numbered)
     const uses = spec.role === 'feature' ? [...new Set((f.uses ?? []).map((u) => u.trim()).filter(Boolean))] : []
-    return { id: f.id, ...(icon ? { icon } : {}), name: f.name.trim(), purpose: f.purpose.trim(), acs, status: f.status, ...(uses.length ? { uses } : {}) }
+    return { id: f.id, ...(icon ? { icon } : {}), name: f.name.trim(), purpose: f.purpose.trim(), acs, status: f.status, ...(behaviors.length ? { behaviors } : {}), ...(uses.length ? { uses } : {}) }
   })
   // 루트의 기능은 자기 아래 하위 도메인의 규칙만 쓸 수 있다
   const { ruleSpecs, owner } = await rulesUnder(ctx, spec)
-  for (const f of features) for (const u of f.uses ?? []) if (!owner.has(u)) throw new Error(`${f.id}: 이 도메인 아래 규칙이 아닙니다: ${u}`)
+  for (const f of features) for (const u of f.uses ?? []) if (!owner.has(u)) throw new Error(`${f.id}: 찾을 수 없는 규칙입니다: ${u}`)
   // 쓰는 규칙이 있는 규칙 명세는 기준으로 기록한다 (이미 있던 기준 버전은 그대로)
   const basedOn = [
     ...spec.basedOn.filter((b) => !ruleSpecs.some((r) => r.id === b.ref)),
@@ -354,12 +404,13 @@ export async function saveFeatures(
   return { spec: await getSpec(ctx, specId), change: recorded }
 }
 
-/** 루트 명세 아래 하위 도메인들의 규칙 명세와, 규칙 ID(기능·AC) → 그 규칙 명세 id */
+/** 기능 명세가 쓸 수 있는 규칙 명세(아래 하위 도메인 먼저, 다른 도메인도 포함)와, 규칙 ID(기능, AC) → 그 규칙 명세 id */
 export async function rulesUnder(ctx: Ctx, spec: Spec): Promise<{ ruleSpecs: Spec[]; owner: Map<string, string> }> {
   if (spec.role !== 'feature') return { ruleSpecs: [], owner: new Map() }
   const domains = await listDomains(ctx)
   const under = descendants(domains, spec.domainId)
-  const ruleSpecs = (await listSpecs(ctx, domains)).filter((s) => under.has(s.domainId))
+  const others = (await listSpecs(ctx, domains)).filter((s) => s.id !== spec.id)
+  const ruleSpecs = [...others.filter((s) => under.has(s.domainId)), ...others.filter((s) => !under.has(s.domainId))]
   const owner = new Map<string, string>()
   for (const r of ruleSpecs) for (const f of r.features) {
     owner.set(f.id, r.id)
@@ -408,3 +459,5 @@ export async function reconfirmSpec(ctx: Ctx, specId: string, note: string, only
   await writeMd(file, { ...data, basedOn, reconfirmed }, content)
   return getSpec(ctx, specId)
 }
+
+export { parseAcList, renderAcList } from './acList'

@@ -12,7 +12,7 @@ let root: Root, host: HTMLDivElement, task: Task, calls: { name: string; args: u
 let bound: Record<string, string>, runs: unknown[], go: ReturnType<typeof vi.fn>
 
 const graph = (id: string, title: string, type = 'task') => ({ id, title, nodes: [{ id: 'in', kind: 'function-input', params: [{ id: 'job', name: '할 일', type }] }], edges: [] })
-const feature: LinkedDoc = { kind: 'feature', link: 'RVER-F02', specId: 's', domainId: 'room', path: ['방 설정'], featureId: 'RVER-F02', name: '이전 방 버전 복원', purpose: '저장한 버전을 다시 적용한다', status: '초안', acs: [{ id: 'RVER-F02-AC1', text: '설정, 프롬프트, 트리거를 복원한다' }], designs: [{ id: 'design-1', title: '복원 흐름' }] }
+const feature: LinkedDoc = { kind: 'feature', link: 'RVER-F02', specId: 's', domainId: 'room', path: ['방 설정'], featureId: 'RVER-F02', name: '이전 방 버전 복원', purpose: '저장한 버전을 다시 적용한다', status: '초안', behaviors: [], acs: [{ id: 'RVER-F02-AC1', text: '설정, 프롬프트, 트리거를 복원한다' }], designs: [{ id: 'design-1', title: '복원 흐름' }] }
 const model: LinkedDoc = { kind: 'model', link: '방 버전 스냅샷', domainId: 'version', path: ['방 설정', '방 버전과 적용', '방 버전 스냅샷'], name: '방 버전 스냅샷', conceptKind: 'Entity', behavior: '버전별 설정을 담는다', code: ['RoomSnapshot'], uses: [] }
 
 async function click(text: string, scope: ParentNode = host) {
@@ -92,10 +92,10 @@ it('연결 문서에서 수용 기준과 모델 소유 경로를 읽고 자료�
   const cards = [...docs.querySelectorAll<HTMLDetailsElement>('.task-doc')]
   expect(cards.map((c) => c.querySelector('summary')?.textContent)).toEqual(['기능 명세 RVER-F02이전 방 버전 복원', '모델방 버전 스냅샷'])
   expect(cards[0].open).toBe(true)
-  expect(cards[0].querySelector('.task-acs')?.textContent).toContain('설정, 프롬프트, 트리거를 복원한다')
+  expect(cards[0].querySelector('.behavior-list')?.textContent).toContain('설정, 프롬프트, 트리거를 복원한다')
   expect(cards[1].querySelector('.task-doc-path')?.textContent).toBe('방 설정›방 버전과 적용›방 버전 스냅샷')
   await click('모델 열기', cards[1])
-  expect(go).toHaveBeenCalledWith('domains', 'version#model')
+  expect(go).toHaveBeenCalledWith('model', 'version/방 버전 스냅샷')
 
   await input(docs.querySelector<HTMLInputElement>('[aria-label="연결할 자료 찾기"]')!, '방')
   // 이미 연결한 기능은 후보에 다시 나오지 않는다.

@@ -6,6 +6,7 @@ import { Badge, Empty, askChange, errorToast, toast, useLoad } from '../ui'
 import { LiveMarkdownEditor } from '../LiveMarkdownEditor'
 import { Markdown } from '../Markdown'
 import { RUN_LABEL, useAutomation } from '../Automation'
+import { BehaviorList, NewModelModal } from '../Authoring'
 import { parseSpecProposals, taskGraphPort, TASK_ROLE_LABEL, type LinkedDoc, type ModelRefView, type SpecProposal } from '../../../core/taskContext'
 import type { RunState } from '../../../core/pipeline'
 
@@ -171,7 +172,7 @@ export function TaskDetail({ task, go, onBack, onEdit, onChanged }: { task: Task
           <h3>연결 문서</h3>
         </div>
         <LinkPicker options={context?.options ?? []} linked={task.links} onAdd={(id) => setLinks([...task.links, id], '연결했습니다')} />
-        <AuthorLinks taskId={task.id} go={go} />
+        <AuthorLinks taskId={task.id} go={go} onLinked={() => { reloadContext(); onChanged() }} />
         {context && context.docs.length === 0 && <p className="small muted">연결한 기능 명세, 도메인, 모델, 설계가 없습니다. 위에서 이름이나 ID로 찾아 연결하세요.</p>}
         {context?.docs.map((doc, i) => <DocCard key={doc.link} doc={doc} defaultOpen={i === 0} go={go} proposal={doc.kind === 'feature' ? proposals.get(doc.featureId) : undefined} onApplied={() => { reloadContext(); onChanged() }} onUnlink={() => setLinks(task.links.filter((l) => l.trim() !== doc.link), '연결을 해제했습니다')} />)}
       </aside>
@@ -185,7 +186,7 @@ function openWiki(target: string, options: { id: string; kind: string }[] | unde
     const hit = domains.find((d) => d.title === name || d.id === name)
     if (hit) return go('domains', hit.id)
     const owner = domains.find((d) => d.model.some((c) => c.name === name))
-    if (owner) return go('domains', `${owner.id}#model`)
+    if (owner) return go('model', `${owner.id}/${name}`)
     if (options?.some((o) => o.id === name && o.kind === '기능 명세')) return toast(`${name}은(는) 연결 문서에서 읽을 수 있습니다`)
     toast(`"${name}"에 해당하는 도메인이나 모델이 없습니다`)
   }).catch(errorToast)
@@ -246,17 +247,29 @@ function LinkPicker({ options, linked, onAdd }: { options: { id: string; label: 
 /**
  * 찾는 자료가 없을 때 새로 쓰는 곳. 작성 화면에서 저장하면 이 할 일에 자동으로 연결되고 자료 연결로 돌아온다.
  */
-function AuthorLinks({ taskId, go }: { taskId: string; go: PageProps['go'] }) {
-  const open = (section: string) => go('author', `${section}?task=${encodeURIComponent(taskId)}`)
+/** 찾는 자료가 없을 때: 새 기능은 기능 페이지로, 새 모델은 그 자리에서 만들어 이 할 일에 잇는다 */
+function AuthorLinks({ taskId, go, onLinked }: { taskId: string; go: PageProps['go']; onLinked: () => void }) {
+  const [domains, reloadDomains] = useLoad(() => api.listDomains(), [])
+  const [creating, setCreating] = useState(false)
   return (
     <div className="task-author">
       <span className="small muted">찾는 자료가 없다면</span>
       <div className="row">
-        <button className="link small" onClick={() => open('spec')}>기능 명세 작성</button>
-        <button className="link small" onClick={() => open('model')}>모델 작성</button>
-        <button className="link small" onClick={() => open('implementation')}>세부 구현 작성</button>
-        <button className="link small" onClick={() => open('link')}>자료 연결 화면</button>
+        <button className="link small" onClick={() => go('features', `new?task=${encodeURIComponent(taskId)}`)}>새 기능 명세</button>
+        <button className="link small" disabled={!domains?.length} onClick={() => setCreating(true)}>새 모델</button>
       </div>
+      {creating && domains && (
+        <NewModelModal domains={domains} onClose={() => setCreating(false)} onCreated={async (ref) => {
+          setCreating(false)
+          reloadDomains()
+          try {
+            const task = (await api.listTasks()).find((t) => t.id === taskId)
+            if (task && !task.links.includes(ref)) await api.updateTask(taskId, { links: [...task.links, ref] })
+            toast('모델을 만들고 할 일에 연결했습니다')
+            onLinked()
+          } catch (e) { errorToast(e) }
+        }} />
+      )}
     </div>
   )
 }
@@ -264,7 +277,7 @@ function AuthorLinks({ taskId, go }: { taskId: string; go: PageProps['go'] }) {
 function ModelLink({ model, go }: { model: ModelRefView; go: PageProps['go'] }) {
   if (!model.domainId) return <span className="small bad-text" title="모델 표에서 찾지 못했습니다">{model.ref} (없는 모델)</span>
   return (
-    <button className="link small" onClick={() => go('domains', `${model.domainId}#model`)} title={[...model.path, model.name].join(' › ')}>
+    <button className="link small" onClick={() => go('model', model.ref)} title={[...model.path, model.name].join(' › ')}>
       {model.name}
     </button>
   )
@@ -287,26 +300,17 @@ function DocCard({ doc, defaultOpen, go, onUnlink, proposal, onApplied }: { doc:
           <Path parts={doc.path} />
           {doc.purpose && <p>{doc.purpose}</p>}
           <h4>상세 동작과 수용 기준</h4>
-          {doc.acs.length === 0 ? <p className="small muted">수용 기준이 없습니다.</p> : (
-            <ol className="task-acs">{doc.acs.map((a) => (
-              <li key={a.id} className={doc.focusAc === a.id ? 'focus' : ''}>
-                <span className="mono small muted">{a.id.replace(`${doc.featureId}-`, '')}</span>
-                {a.behavior?.action && <strong className="task-behavior-action">{a.behavior.action}</strong>}
-                {a.behavior && (a.behavior.condition || a.behavior.actor || a.behavior.result || a.behavior.model) && (
-                  <dl className="task-behavior">
-                    {a.behavior.condition && <><dt>언제</dt><dd>{a.behavior.condition}</dd></>}
-                    {a.behavior.actor && <><dt>누가</dt><dd>{a.behavior.actor}</dd></>}
-                    {a.behavior.result && <><dt>결과</dt><dd>{a.behavior.result}</dd></>}
-                    {a.behavior.model && <><dt>모델</dt><dd><ModelLink model={a.behavior.model} go={go} /></dd></>}
-                  </dl>
-                )}
-                <Markdown source={a.text} className="small task-ac-text" />
-              </li>
-            ))}</ol>
+          {doc.acs.length === 0 && doc.behaviors.length === 0 ? <p className="small muted">수용 기준이 없습니다.</p> : (
+            <BehaviorList
+              items={doc.behaviors}
+              loose={doc.acs.filter((a) => !doc.behaviors.some((b) => b.acs.some((x) => x.id === a.id)))}
+              go={go}
+              focusAc={doc.focusAc}
+            />
           )}
           {proposal ? <SpecChange doc={doc} proposal={proposal} onApplied={onApplied} /> : <ProposalFormat doc={doc} />}
           {doc.designs.length > 0 && <><h4>현재 구현</h4><ul className="task-acs">{doc.designs.map((d) => <li key={d.id}>{d.title}</li>)}</ul></>}
-          <div className="row"><button className="link small" onClick={() => go('domains', `${doc.domainId}#spec`)}>명세 열기</button>{doc.designs.length > 0 && <button className="link small" onClick={() => go('domains', `${doc.domainId}#design`)}>설계 열기</button>}</div>
+          <div className="row"><button className="link small" onClick={() => go('features', doc.featureId)}>기능 페이지 열기</button>{doc.designs.length > 0 && <button className="link small" onClick={() => go('features', `${doc.featureId}#impl`)}>현재 구현 열기</button>}</div>
         </>}
         {doc.kind === 'domain' && <>
           <Path parts={doc.path} />
@@ -324,12 +328,12 @@ function DocCard({ doc, defaultOpen, go, onUnlink, proposal, onApplied }: { doc:
           {doc.uses.length === 0 ? <p className="small muted">이 모델을 참조하는 상세 동작이나 실행 단계가 없습니다.</p> : (
             <ul className="task-acs">{doc.uses.map((u) => (
               <li key={`${u.kind}-${u.ownerId}-${u.at}`}>
-                <button className="link small" onClick={() => go('domains', `${u.domainId}#${u.kind === 'behavior' ? 'spec' : 'design'}`)}>{u.ownerName}</button>
+                <button className="link small" onClick={() => (u.featureId ? go('features', `${u.featureId}#${u.kind === 'behavior' ? 'acs' : 'impl'}`) : go('domains', `${u.domainId}#design`))}>{u.ownerName}</button>
                 <span className="small muted"> {u.at}: {u.text}</span>
               </li>
             ))}</ul>
           )}
-          <button className="link small" onClick={() => go('domains', `${doc.domainId}#model`)}>모델 열기</button>
+          <button className="link small" onClick={() => go('model', `${doc.domainId}/${doc.name}`)}>모델 열기</button>
         </>}
         {doc.kind === 'design' && <>
           {doc.path.length > 0 && <Path parts={doc.path} />}
