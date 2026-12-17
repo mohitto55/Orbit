@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, on } from '../api'
 import type { PageProps } from '../App'
-import type { Task } from '../types'
+import type { Priority, Task, TaskStatus } from '../types'
+import { HORIZONS, PRIORITIES, TASK_STATUSES, TASK_TYPES } from '../types'
 import { Badge, Empty, askChange, errorToast, toast, useLoad } from '../ui'
 import { LiveMarkdownEditor } from '../LiveMarkdownEditor'
 import { Markdown } from '../Markdown'
@@ -21,13 +22,61 @@ const timeOf = (iso: string) => {
 }
 
 /** 할 일 상세: 제목 아래에서 검수/시작을 실행하고 각 응답을 실행 기록에서 읽는다. 연결 문서는 오른쪽에 한 번씩 보여준다. */
-export function TaskDetail({ task, go, onBack, onEdit, onChanged }: { task: Task; go: PageProps['go']; onBack: () => void; onEdit: () => void; onChanged: () => void }) {
+export type TaskFieldValues = { title: string; type: Task['type'] | ''; horizon: Task['horizon'] | ''; priority: Priority; status: TaskStatus; start: string; end: string; due: string }
+const fieldsOf = (t?: Partial<Task>, title = ''): TaskFieldValues => ({ title: t?.title ?? title, type: t?.type ?? '', horizon: t?.horizon ?? '', priority: t?.priority ?? '보통', status: t?.status ?? '대기', start: t?.start ?? '', end: t?.end ?? '', due: t?.due ?? '' })
+const badRange = (f: TaskFieldValues) => !!f.start && !!f.end && f.start > f.end
+
+/** 할 일의 제목과 속성. 새로 만들 때와 고칠 때 같은 자리, 같은 모양으로 바로 고친다 */
+function TaskFields({ value, onChange, id, isNew, onEnter }: { value: TaskFieldValues; onChange: (v: TaskFieldValues) => void; id?: string; isNew?: boolean; onEnter?: () => void }) {
+  const set = <K extends keyof TaskFieldValues>(k: K, v: TaskFieldValues[K]) => onChange({ ...value, [k]: v })
+  return (
+    <div className="task-head">
+      <input className="task-title-input" aria-label="제목" placeholder="할 일 제목" autoFocus={isNew} value={value.title} onChange={(e) => set('title', e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') onEnter?.() }} />
+      <div className="task-fields">
+        {id && <span className="mono small muted">{id}</span>}
+        <label className="task-field"><span>유형</span>
+          <select aria-label="유형" value={value.type} onChange={(e) => set('type', e.target.value as Task['type'])}>
+            {!value.type && <option value="">골라 주세요</option>}
+            {TASK_TYPES.map((t) => <option key={t}>{t}</option>)}
+          </select>
+        </label>
+        <label className="task-field"><span>시기</span>
+          <select aria-label="시기" value={value.horizon} onChange={(e) => set('horizon', e.target.value as Task['horizon'])}>
+            {!value.horizon && <option value="">골라 주세요</option>}
+            {HORIZONS.map((h) => <option key={h}>{h}</option>)}
+          </select>
+        </label>
+        <label className="task-field"><span>중요도</span>
+          <select aria-label="중요도" value={value.priority} onChange={(e) => set('priority', e.target.value as Priority)}>
+            {PRIORITIES.map((p) => <option key={p}>{p}</option>)}
+          </select>
+        </label>
+        {!isNew && <label className="task-field"><span>상태</span>
+          <select aria-label="상태" value={value.status} onChange={(e) => set('status', e.target.value as TaskStatus)}>
+            {TASK_STATUSES.map((s) => <option key={s}>{s}</option>)}
+          </select>
+        </label>}
+        <label className="task-field"><span>시작일</span><input type="date" aria-label="시작일" value={value.start} max={value.end || undefined} onChange={(e) => set('start', e.target.value)} /></label>
+        <label className="task-field"><span>종료일</span><input type="date" aria-label="종료일" value={value.end} min={value.start || undefined} onChange={(e) => set('end', e.target.value)} /></label>
+        <label className="task-field"><span>기한</span><input type="date" aria-label="기한 (지나면 알림)" value={value.due} onChange={(e) => set('due', e.target.value)} /></label>
+      </div>
+      {badRange(value) && <div className="small bad-text">종료일이 시작일보다 빠릅니다</div>}
+    </div>
+  )
+}
+
+/** 할 일 상세: 제목과 속성, 본문을 그 자리에서 고치고, 검수/시작을 실행하고 각 응답을 실행 기록에서 읽는다. 연결 문서는 오른쪽에 한 번씩 보여준다. */
+export function TaskDetail({ task, go, onBack, onChanged, onDelete, onCompleted }: { task: Task; go: PageProps['go']; onBack: () => void; onChanged: () => void; onDelete: () => void; onCompleted?: (t: Task) => void }) {
   const automation = useAutomation()
   const [body, setBody] = useState(task.body)
+  const [fields, setFields] = useState(() => fieldsOf(task))
   const [saving, setSaving] = useState(false), [attaching, setAttaching] = useState(false)
   const base = useRef(task.body)
+  const baseFields = useRef(fieldsOf(task))
   useEffect(() => { if (body === base.current) setBody(task.body); base.current = task.body }, [task.body])
-  const dirty = body !== base.current
+  const incoming = JSON.stringify(fieldsOf(task))
+  useEffect(() => { if (JSON.stringify(fields) === JSON.stringify(baseFields.current)) setFields(fieldsOf(task)); baseFields.current = fieldsOf(task) }, [incoming])
+  const dirty = body !== base.current || JSON.stringify(fields) !== JSON.stringify(baseFields.current)
 
   const [context, reloadContext] = useLoad(() => api.taskContext(task.id), [task.id, task.links.join('\n')])
   const [settings, reloadSettings] = useLoad(() => api.getSettings(), [])
@@ -59,20 +108,26 @@ export function TaskDetail({ task, go, onBack, onEdit, onChanged }: { task: Task
   const graphTitle = (id?: string) => graphs?.find((g) => g.id === id)?.title
 
   const saveBody = async () => {
+    if (!fields.title.trim()) return toast('제목을 입력해 주세요', 'error')
+    if (badRange(fields)) return toast('종료일이 시작일보다 빠릅니다', 'error')
     setSaving(true)
     try {
-      const saved = await api.updateTask(task.id, { body }, base.current)
+      const wasDone = task.status === '완료'
+      const saved = await api.updateTask(task.id, { ...fields, title: fields.title.trim(), type: fields.type as Task['type'], horizon: fields.horizon as Task['horizon'], body }, base.current)
       base.current = saved.body
+      baseFields.current = fieldsOf(saved)
       setBody(saved.body)
+      setFields(fieldsOf(saved))
       toast('저장했습니다')
       onChanged()
+      if (!wasDone && saved.status === '완료') onCompleted?.(saved)
     } catch (e) { errorToast(e) }
     finally { setSaving(false) }
   }
 
   const run = async (role: Role) => {
     if (!bound[role]) { setChoosing(role); return }
-    if (dirty) { toast('본문을 먼저 저장하세요. 저장한 내용으로 실행합니다'); return }
+    if (dirty) { toast('고친 내용을 먼저 저장하세요. 저장한 내용으로 실행합니다'); return }
     setStarting(role)
     try {
       const state = await api.runTaskAutomation(task.id, role)
@@ -107,17 +162,11 @@ export function TaskDetail({ task, go, onBack, onEdit, onChanged }: { task: Task
       <div className="pane-main">
         <div className="task-detail-body">
           <button className="link small task-back" onClick={onBack}>← 할 일 목록</button>
-          <div className="row between task-title-row">
-            <h2>{task.title}</h2>
-            <button className="ghost small" onClick={onEdit}>할 일 수정</button>
-          </div>
-          <div className="row task-meta">
-            <span className="mono small muted">{task.id}</span>
-            <Badge kind={task.status === '완료' ? 'pass' : ''}>{task.status}</Badge>
-            <Badge>{task.type}</Badge>
-            <Badge>{task.horizon}</Badge>
-            <span className="small muted">중요도 {task.priority}</span>
-            {(task.start || task.end) && <span className="small muted">{task.start ?? ''} ~ {task.end ?? ''}</span>}
+          <TaskFields value={fields} onChange={setFields} id={task.id} />
+          <div className="row task-save-bar">
+            {dirty ? <span className="small feature-dirty">저장하지 않은 수정이 있습니다. 저장해야 검수와 시작에 쓰입니다.</span> : <span />}
+            <button className="danger ghost small" onClick={() => { if (window.confirm(`"${task.title}" 할 일을 삭제할까요?`)) onDelete() }}>삭제</button>
+            <button className="primary" disabled={!dirty || saving || attaching} onClick={saveBody}>저장</button>
           </div>
 
           <div className="task-actions">
@@ -162,7 +211,6 @@ export function TaskDetail({ task, go, onBack, onEdit, onChanged }: { task: Task
           </section>
           <section className="task-section">
             <LiveMarkdownEditor label="세부 내용" value={body} onChange={setBody} documentPath={task.file} onAttachmentBusyChange={setAttaching} onWiki={(target) => openWiki(target, context?.options, go)} />
-            {dirty && <div className="row task-save"><span className="small muted">고친 내용은 저장해야 검수와 시작에 쓰입니다.</span><button disabled={saving || attaching} onClick={saveBody}>저장</button></div>}
           </section>
         </div>
       </div>
@@ -461,5 +509,67 @@ function ProposalFormat({ doc }: { doc: FeatureDoc }) {
       <pre className="small">{sample}</pre>
       <button className="link small" onClick={() => navigator.clipboard.writeText(sample).then(() => toast('형식을 복사했습니다'), errorToast)}>형식 복사</button>
     </details>
+  )
+}
+/** 새 할 일: 상세와 같은 화면에서 제목, 속성, 본문, 연결 문서를 쓰고 만든다 */
+export function NewTask({ title = '', body: initialBody = '', source, documentPath, onBack, onCreate }: {
+  title?: string
+  body?: string
+  source?: string
+  documentPath: string
+  onBack: () => void
+  onCreate: (input: { title: string; body: string; type: Task['type']; horizon: Task['horizon']; priority: Priority; start?: string; end?: string; due?: string; links: string[] }) => Promise<void>
+}) {
+  const [fields, setFields] = useState(() => fieldsOf(undefined, title))
+  const [body, setBody] = useState(initialBody)
+  const [links, setLinks] = useState<string[]>([])
+  const [attaching, setAttaching] = useState(false), [busy, setBusy] = useState(false)
+  const [options] = useLoad(() => api.authorSources(), [])
+  const ready = !!fields.title.trim() && !!fields.type && !!fields.horizon && !badRange(fields) && !attaching
+  const create = async () => {
+    if (!ready || busy) return
+    setBusy(true)
+    try {
+      await onCreate({ title: fields.title.trim(), body, type: fields.type as Task['type'], horizon: fields.horizon as Task['horizon'], priority: fields.priority, start: fields.start || undefined, end: fields.end || undefined, due: fields.due || undefined, links })
+    } catch (e) { errorToast(e) }
+    finally { setBusy(false) }
+  }
+  const labelOf = (id: string) => options?.find((o) => o.id === id)
+  return (
+    <div className="split task-detail task-new">
+      <div className="pane-main">
+        <div className="task-detail-body">
+          <button className="link small task-back" onClick={onBack}>← 할 일 목록</button>
+          {source && <div className="small muted">출처: {source}</div>}
+          <TaskFields value={fields} onChange={setFields} isNew onEnter={create} />
+          <div className="row task-save-bar">
+            <span className="small muted">{!fields.type || !fields.horizon ? '유형과 시기를 골라야 Task가 됩니다' : '검수와 시작, 실행 기록은 만든 뒤에 씁니다'}</span>
+            <button className="ghost small" onClick={onBack}>취소</button>
+            <button className="primary" disabled={!ready || busy} onClick={create}>Task 만들기</button>
+          </div>
+          <section className="task-section">
+            <LiveMarkdownEditor label="세부 내용" value={body} onChange={setBody} documentPath={documentPath} onAttachmentBusyChange={setAttaching} />
+          </section>
+        </div>
+      </div>
+      <aside className="pane-side task-docs" aria-label="연결 문서">
+        <div className="row between"><h3>연결 문서</h3></div>
+        <LinkPicker options={options ?? []} linked={links} onAdd={(id) => setLinks((all) => [...all, id])} />
+        {links.length === 0 ? <p className="small muted">함께 연결할 기능, 도메인, 모델, 설계를 찾아 고르세요. 만든 뒤에도 연결할 수 있습니다.</p> : (
+          <ul className="task-new-links">
+            {links.map((id) => {
+              const o = labelOf(id)
+              return (
+                <li key={id}>
+                  <span className="small muted">{o?.kind}</span>
+                  <span>{o?.label ?? id}</span>
+                  <button className="link small" onClick={() => setLinks((all) => all.filter((l) => l !== id))}>연결 해제</button>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </aside>
+    </div>
   )
 }

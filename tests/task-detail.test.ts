@@ -60,7 +60,7 @@ afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi
 async function openDetail() {
   await act(async () => root.render(createElement(Tasks, { refreshKey: 0, reloadBadges() {}, go })))
   await click('복원 구현')
-  expect(host.querySelector('.task-detail h2')?.textContent).toBe('복원 구현')
+  expect(host.querySelector<HTMLInputElement>('.task-detail .task-title-input')?.value).toBe('복원 구현')
 }
 
 it('제목 아래 검수/시작 버튼에 그래프를 연결해 실행하고 실행 기록에서 각 응답을 읽는다', async () => {
@@ -125,8 +125,10 @@ it('상세의 본문을 제자리에서 고쳐 저장하고, 저장 전에는 �
   await click('시작', host.querySelector('.task-actions')!)
   expect(called('runTaskAutomation')).toHaveLength(0)
   await click('저장')
-  expect(called('updateTask').at(-1)).toEqual(['task-0001', { body: next }, '## 목표\n\n스냅샷을 적용한다'])
-  expect([...host.querySelectorAll('button')].some((b) => b.textContent === '저장')).toBe(false)
+  const [id, patch, base] = called('updateTask').at(-1)!
+  expect([id, base]).toEqual(['task-0001', '## 목표\n\n스냅샷을 적용한다'])
+  expect(patch).toMatchObject({ body: next, title: '복원 구현' })
+  expect([...host.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent === '저장')?.disabled).toBe(true)
   await click('시작', host.querySelector('.task-actions')!)
   expect(called('runTaskAutomation')).toEqual([['task-0001', 'start']])
 })

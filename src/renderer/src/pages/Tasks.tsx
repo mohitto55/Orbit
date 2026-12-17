@@ -8,7 +8,7 @@ import { TaskChecklist } from '../TaskChecklist'
 import { setChecklistChecked, type ChecklistItem } from '../checklistMarkdown'
 import { LiveMarkdownEditor } from '../LiveMarkdownEditor'
 import { RunButton, SourceRuns } from '../Automation'
-import { TaskDetail } from './TaskDetail'
+import { NewTask, TaskDetail } from './TaskDetail'
 import { AuthorGuide } from '../Authoring'
 
 const PRIO_RANK: Record<string, number> = { 높음: 0, 보통: 1, 낮음: 2 }
@@ -36,7 +36,6 @@ export default function Tasks({ refreshKey, reloadBadges, focus, go }: PageProps
   const [selecting, setSelecting] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
   const [completing, setCompleting] = useState<Task | null>(null)
-  const [editing, setEditing] = useState<Task | null>(null)
   const [creating, setCreating] = useState<{ inbox?: InboxItem; title?: string } | null>(null)
   const [detailId, setDetailId] = useState<string | null>(null)
   // 다른 화면(작성)에서 'open:할 일 id'로 오면 그 할 일의 상세를 연다
@@ -121,43 +120,41 @@ export default function Tasks({ refreshKey, reloadBadges, focus, go }: PageProps
   const detail = detailId ? tasks?.find((t) => t.id === detailId) : undefined
   const modals = (
     <>
-      {creating && (
-        <TaskEditor
-          inbox={creating.inbox}
-          initialTitle={creating.title}
-          track={track}
-          onClose={() => setCreating(null)}
-          onSaved={() => {
-            if (!creating.inbox) setText('')
-            setCreating(null)
-          }}
-        />
-      )}
-
-      {editing && (
-        <TaskEditor
-          task={editing}
-          track={track}
-          onClose={() => setEditing(null)}
-          onSaved={(t) => {
-            setEditing(null)
-            if (t && t.status === '완료' && editing.status !== '완료') setCompleting(t)
-            refresh()
-          }}
-        />
-      )}
-
       {completing && domains && (
         <CompletePrompt task={completing} domains={domains.map((d) => ({ id: d.id, title: d.title }))} onDone={() => { setCompleting(null); refresh() }} />
       )}
     </>
   )
 
+  if (creating) {
+    const inbox = creating.inbox
+    return (
+      <div className="task-detail-wrap">
+        {modals}
+        <NewTask key={inbox?.id ?? 'new'} title={inbox?.title ?? creating.title ?? ''} body={inbox?.body ?? ''} source={inbox?.source} documentPath={inbox?.file ?? 'tasks/new.md'} onBack={() => setCreating(null)}
+          onCreate={async (input) => {
+            const t = inbox
+              ? await track(`"${input.title}"을(를) Task로 옮겼습니다`, [inbox.file], () => api.classifyInbox(inbox.id, input), (x) => [x.file])
+              : await track(`"${input.title}" Task를 추가했습니다`, [], () => api.createTask(input), (x) => [x.file])
+            if (!inbox) setText('')
+            setCreating(null)
+            setDetailId(t.id)
+          }} />
+      </div>
+    )
+  }
+
   if (detail) {
     return (
       <div className="task-detail-wrap">
         {modals}
-        <TaskDetail key={detail.id} task={detail} go={go} onBack={() => setDetailId(null)} onEdit={() => setEditing(detail)} onChanged={refresh} />
+        <TaskDetail key={detail.id} task={detail} go={go} onBack={() => setDetailId(null)} onChanged={refresh} onCompleted={setCompleting}
+          onDelete={async () => {
+            try {
+              await track(`"${detail.title}" 삭제했습니다`, [detail.file], () => api.deleteTask(detail.id))
+              setDetailId(null)
+            } catch (e) { errorToast(e) }
+          }} />
       </div>
     )
   }
@@ -340,155 +337,6 @@ function InboxRow({ item, track, onPromote }: { item: InboxItem; track: Track; o
         버림
       </button>
     </div>
-  )
-}
-
-/** task가 있으면 수정, 없으면 새로 만든다 (inbox가 있으면 그 항목을 Task로 옮긴다). */
-function TaskEditor({
-  task,
-  inbox,
-  initialTitle,
-  track,
-  onClose,
-  onSaved
-}: {
-  task?: Task
-  inbox?: InboxItem
-  initialTitle?: string
-  track: Track
-  onClose: () => void
-  onSaved: (t: Task | null) => void
-}) {
-  const [f, setF] = useState({
-    title: task?.title ?? inbox?.title ?? initialTitle ?? '',
-    body: task?.body ?? inbox?.body ?? '',
-    type: (task?.type ?? '') as Task['type'] | '',
-    horizon: (task?.horizon ?? '') as Task['horizon'] | '',
-    priority: task?.priority ?? ('보통' as Priority),
-    status: task?.status ?? ('대기' as TaskStatus),
-    start: task?.start ?? '',
-    end: task?.end ?? '',
-    due: task?.due ?? '',
-    links: task?.links.join(', ') ?? ''
-  })
-  const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }))
-  const badRange = !!f.start && !!f.end && f.start > f.end
-  const [attaching, setAttaching] = useState(false)
-  const canSave = !!f.title.trim() && !!f.type && !!f.horizon && !badRange && !attaching
-
-  const save = async () => {
-    if (!canSave) return
-    const links = f.links.split(',').map((l) => l.trim()).filter(Boolean)
-    const title = f.title.trim()
-    try {
-      if (task) {
-        onSaved(await track(`"${title}" 저장했습니다`, [task.file], () => api.updateTask(task.id, { ...f, type: f.type as Task['type'], horizon: f.horizon as Task['horizon'], links }, task.body)))
-        return
-      }
-      const input = { title, body: f.body, type: f.type, horizon: f.horizon, priority: f.priority, start: f.start || undefined, end: f.end || undefined, due: f.due || undefined, links }
-      onSaved(
-        inbox
-          ? await track(`"${title}"을(를) Task로 옮겼습니다`, [inbox.file], () => api.classifyInbox(inbox.id, input), (t) => [t.file])
-          : await track(`"${title}" Task를 추가했습니다`, [], () => api.createTask(input), (t) => [t.file])
-      )
-    } catch (e) {
-      errorToast(e)
-    }
-  }
-  const remove = async () => {
-    if (!task) return
-    try {
-      await track(`"${task.title}" 삭제했습니다`, [task.file], () => api.deleteTask(task.id))
-      onSaved(null)
-    } catch (e) {
-      errorToast(e)
-    }
-  }
-
-  return (
-    <Modal title={task ? `Task 수정 (${task.id})` : inbox ? 'Inbox를 Task로' : '새 Task'} onClose={onClose} wide>
-      {inbox?.source && <div className="small muted">출처: {inbox.source}</div>}
-      <div className="field">
-        <label>제목</label>
-        <input autoFocus value={f.title} onChange={(e) => set('title', e.target.value)} onKeyDown={(e) => e.key === 'Enter' && canSave && save()} />
-      </div>
-      <div className={task ? 'grid4' : 'grid3'}>
-        <div className="field">
-          <label>유형</label>
-          <select value={f.type} onChange={(e) => set('type', e.target.value as Task['type'])}>
-            {!f.type && <option value="">골라 주세요</option>}
-            {TASK_TYPES.map((t) => (
-              <option key={t}>{t}</option>
-            ))}
-          </select>
-        </div>
-        <div className="field">
-          <label>시기</label>
-          <select value={f.horizon} onChange={(e) => set('horizon', e.target.value as Task['horizon'])}>
-            {!f.horizon && <option value="">골라 주세요</option>}
-            {HORIZONS.map((h) => (
-              <option key={h}>{h}</option>
-            ))}
-          </select>
-        </div>
-        <div className="field">
-          <label>중요도</label>
-          <select value={f.priority} onChange={(e) => set('priority', e.target.value as Priority)}>
-            {PRIORITIES.map((p) => (
-              <option key={p}>{p}</option>
-            ))}
-          </select>
-        </div>
-        {task && (
-          <div className="field">
-            <label>상태</label>
-            <select value={f.status} onChange={(e) => set('status', e.target.value as TaskStatus)}>
-              {TASK_STATUSES.map((s) => (
-                <option key={s}>{s}</option>
-              ))}
-            </select>
-          </div>
-        )}
-      </div>
-      <div className="grid3">
-        <div className="field">
-          <label>시작일</label>
-          <input type="date" value={f.start} max={f.end || undefined} onChange={(e) => set('start', e.target.value)} />
-        </div>
-        <div className="field">
-          <label>종료일</label>
-          <input type="date" value={f.end} min={f.start || undefined} onChange={(e) => set('end', e.target.value)} />
-        </div>
-        <div className="field">
-          <label>기한 (지나면 알림)</label>
-          <input type="date" value={f.due} onChange={(e) => set('due', e.target.value)} />
-        </div>
-      </div>
-      {badRange && <div className="small" style={{ color: 'var(--bad)' }}>종료일이 시작일보다 빠릅니다</div>}
-      {task && <div className="field">
-        <label>연결 (쉼표로 구분, 예: 도메인·기능 ID)</label>
-        <input value={f.links} onChange={(e) => set('links', e.target.value)} />
-      </div>}
-      <div className="field">
-        <LiveMarkdownEditor label="세부 내용" value={f.body} onChange={(body) => set('body', body)} documentPath={task?.file ?? inbox?.file ?? 'tasks/new.md'} onAttachmentBusyChange={setAttaching} />
-        <span className="small muted">변경 내용과 완료 조건의 체크는 저장을 누르면 반영됩니다.</span>
-      </div>
-      <div className="row between">
-        {task ? (
-          <button className="danger" onClick={remove}>
-            삭제
-          </button>
-        ) : (
-          <span className="small muted">{!f.type || !f.horizon ? '유형과 시기를 골라야 Task가 됩니다' : ''}</span>
-        )}
-        <div className="row">
-          <button onClick={onClose}>취소</button>
-          <button className="primary" disabled={!canSave} onClick={save}>
-            {task ? '저장' : 'Task 만들기'}
-          </button>
-        </div>
-      </div>
-    </Modal>
   )
 }
 

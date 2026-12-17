@@ -67,24 +67,21 @@ export async function openTask(orbit: Orbit, source: string): Promise<{ editor: 
   await orbit.page.reload()
   await orbit.page.locator('nav').getByRole('button', { name: '할 일', exact: true }).click()
   await openTaskEditor(orbit.page, task.title)
-  const editor = orbit.page.locator('.modal .live-markdown')
+  const editor = orbit.page.locator('.task-detail .live-markdown')
   await expect(editor.locator('.cm-content')).toBeVisible()
   // The title is a real focus target outside CodeMirror, so all blocks render.
-  await orbit.page.locator('.modal input').first().focus()
+  await orbit.page.locator('.task-detail .task-title-input').focus()
   return { editor, task }
 }
 
-/** 목록에서 제목을 눌러 상세를 열고, 할 일 수정으로 편집 창을 연다. */
+/** 목록에서 제목을 눌러 상세를 연다. 상세에서 제목, 속성, 본문을 바로 고친다. */
 export async function openTaskEditor(page: Page, title: string) {
   await page.locator('.todo-title', { hasText: title }).click()
-  await expect(page.locator('.task-detail h2')).toHaveText(title)
-  await page.locator('.task-detail').getByRole('button', { name: '할 일 수정', exact: true }).click()
+  await expect(page.locator('.task-detail .task-title-input')).toHaveValue(title)
 }
 
 export async function blurEditor(page: Page) {
-  // 상세 본문 위에 편집 창이 열려 있으면 편집 창의 본문을 고른다.
-  const modal = page.locator('.modal .live-markdown .cm-content')
-  await ((await modal.count()) ? modal : page.locator('.live-markdown:visible .cm-content')).evaluate((element) => (element as HTMLElement).blur())
+  await page.locator('.live-markdown:visible .cm-content').first().evaluate((element) => (element as HTMLElement).blur())
 }
 
 export async function replaceDocument(page: Page, editor: Locator, source: string) {
@@ -100,13 +97,16 @@ export async function expectNoOverflow(editor: Locator) {
 }
 
 export async function saveTaskAndReopen(orbit: Orbit, task: Task, expected: string) {
-  await orbit.page.locator('.modal').getByRole('button', { name: '저장', exact: true }).click()
-  await expect(orbit.page.locator('.modal')).toHaveCount(0)
+  // 바뀐 것이 없으면 저장 버튼은 꺼져 있다
+  const save = orbit.page.locator('.task-detail').getByRole('button', { name: '저장', exact: true })
+  if (await save.isEnabled()) await save.click()
+  await expect(orbit.page.locator('.task-detail .feature-dirty')).toHaveCount(0)
   await expect.poll(async () => (await readMd(task.file)).content.trim()).toBe(expected.trim())
   await orbit.page.reload()
+  await orbit.page.locator('nav').getByRole('button', { name: '할 일', exact: true }).click()
   await openTaskEditor(orbit.page, task.title)
-  const editor = orbit.page.locator('.modal .live-markdown')
+  const editor = orbit.page.locator('.task-detail .live-markdown')
   await expect(editor.locator('.cm-content')).toBeVisible()
-  await orbit.page.locator('.modal input').first().focus()
+  await orbit.page.locator('.task-detail .task-title-input').focus()
   return editor
 }
