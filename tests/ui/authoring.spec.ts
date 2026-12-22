@@ -40,7 +40,6 @@ test('작성 흐름: 할 일에서 명세로 가서 상세 동작을 쓰고, 그
   await expect(main.getByLabel('기능 이름')).toHaveValue('이전 방 버전 복원')
   const behavior = main.locator('[data-behavior-row="1"]')
   await behavior.getByLabel('동작 조건').fill('저장된 방 버전이 있을 때')
-  await behavior.getByLabel('주체').fill('방 관리자')
   await behavior.getByLabel('행동').fill('선택한 버전을 복원한다')
   await behavior.getByLabel('결과').fill('현재 방에 선택한 버전의 설정이 적용된다')
   await behavior.locator('.live-markdown .cm-content').click()
@@ -64,7 +63,7 @@ test('작성 흐름: 할 일에서 명세로 가서 상세 동작을 쓰고, 그
   await main.getByRole('button', { name: '저장', exact: true }).click()
   await expect(main.locator('.feature-dirty')).toHaveCount(0)
   await expect.poll(async () => (await readMd(spec.file)).data.behaviors?.[featureId]).toEqual([{
-    condition: '저장된 방 버전이 있을 때', actor: '방 관리자', action: '선택한 버전을 복원한다', result: '현재 방에 선택한 버전의 설정이 적용된다', model: ref,
+    condition: '저장된 방 버전이 있을 때', action: '선택한 버전을 복원한다', result: '현재 방에 선택한 버전의 설정이 적용된다', model: ref,
     acs: [`${featureId}-AC1`, `${featureId}-AC2`]
   }])
   await expect.poll(async () => (await readMd(spec.file)).content).toContain('AC1: 설정이 **선택한 버전**과 일치한다<br>AC2: 재시도해도 새 버전이 생기지 않는다')
@@ -79,7 +78,7 @@ test('작성 흐름: 할 일에서 명세로 가서 상세 동작을 쓰고, 그
   const item = panel.locator('.behavior-list > ol > li')
   await expect(item).toHaveCount(1)
   await expect(item.locator('.behavior-title')).toHaveText('선택한 버전을 복원한다')
-  await expect(item.locator('dl')).toContainText('방 관리자')
+  await expect(item.locator('dl')).toContainText('저장된 방 버전이 있을 때')
   await expect(item.locator('.behavior-acs li')).toHaveCount(2)
   await row.scrollIntoViewIfNeeded()
   const acBox = await row.locator('[data-ac-id]').first().boundingBox()
@@ -104,7 +103,7 @@ test('작성 흐름: 할 일에서 명세로 가서 상세 동작을 쓰고, 그
   await page.locator('.todo-title', { hasText: '이전 방 버전 복원' }).click()
   const card = page.locator('.task-doc').first()
   await expect(card.locator('.behavior-title')).toHaveText('선택한 버전을 복원한다')
-  await expect(card.locator('.behavior-list dl')).toContainText('방 관리자')
+  await expect(card.locator('.behavior-list dl')).toContainText('저장된 방 버전이 있을 때')
   await expect(card.locator('.behavior-ac-text strong')).toHaveText('선택한 버전')
   if (shots) await page.screenshot({ path: `${shots}/authoring-task-card.png` })
   await card.locator('.behavior-list dl').getByRole('button', { name: '방 버전 스냅샷' }).click()

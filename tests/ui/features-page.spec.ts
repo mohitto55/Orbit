@@ -37,7 +37,6 @@ test('기능 명세: 할 일에서 새 기능을 만들고, 기능 페이지에�
   const b1 = main.locator('[data-behavior-row="1"]')
   await b1.getByLabel('동작 이름').fill('선택한 설정을 복원한다')
   await b1.getByLabel('동작 조건').fill('복원할 버전을 확인하고 복원을 요청한 상태')
-  await b1.getByLabel('주체').fill('방 관리자')
   await b1.getByLabel('행동').fill('선택한 방 버전 스냅샷의 설정, 프롬프트, 대화 트리거를 현재 방에 적용한다')
   await b1.getByLabel('결과').fill('방이 선택한 버전의 상태로 돌아가고 복원 기록이 남는다')
   await b1.getByRole('button', { name: '새 모델 작성' }).click()

@@ -34,11 +34,11 @@ it('자료 연결 후보는 겹치는 모델 이름에 도메인을 붙이고 �
 
 it('기능 명세는 기능 단위로 찾고, 설명, 상세 동작, 수용 기준, 쓰는 규칙 문장도 검색 글에 넣는다. 규칙은 따로 표시한다', () => {
   const rule: Spec = { ...specs[0], id: 'spec-version', domainId: 'version', folder: 'version', role: 'rule', features: [{ id: 'RVER-F01', name: '사본은 원본과 분리된다', purpose: '', status: '활성', acs: [{ id: 'RVER-F01-AC1', num: 1, text: '원본 수정이 사본을 바꾸지 않는다' }] }] }
-  const feature = { ...specs[0].features[0], uses: ['RVER-F01'], behaviors: [{ name: '선택한 설정을 복원한다', actor: '방 관리자' }] }
+  const feature = { ...specs[0].features[0], uses: ['RVER-F01'], behaviors: [{ name: '선택한 설정을 복원한다', action: '버전을 고른다' }] }
   const options = taskLinkOptions(domains, [rule, { ...specs[0], features: [feature] }], designs)
   const f = options.find((o) => o.id === 'RVER-F02')!
   expect(f).toMatchObject({ kind: '기능 명세', path: '방 설정' })
-  expect(f.extra!.split('\n')).toEqual(['되돌린다', '선택한 설정을 복원한다, 방 관리자', 'AC1: 설정을 복원한다', 'AC2: 트리거를 복원한다', '사본은 원본과 분리된다'])
+  expect(f.extra!.split('\n')).toEqual(['되돌린다', '선택한 설정을 복원한다, 버전을 고른다', 'AC1: 설정을 복원한다', 'AC2: 트리거를 복원한다', '사본은 원본과 분리된다'])
   expect(options.find((o) => o.id === 'RVER-F01')).toMatchObject({ kind: '규칙', path: '방 설정 › 방 버전과 적용' })
   // 기능이 규칙보다 먼저 나온다
   expect(options.findIndex((o) => o.id === 'RVER-F02')).toBeLessThan(options.findIndex((o) => o.id === 'RVER-F01'))

@@ -8,7 +8,7 @@ import { normalizeEmoji } from './emoji'
 export type FeatureStatus = '초안' | '활성' | '폐기'
 
 /**
- * 세부 동작: 기능을 이루는 사용자 행동 하나. 언제, 누가, 무엇을 하면, 어떤 결과가 생기는지 쓰고
+ * 세부 동작: 기능을 이루는 행동 하나. 어떤 조건에서 무엇을 하면 어떤 결과가 생기는지 쓰고
  * 그 동작을 검수할 수용 기준 여러 개를 묶는다 (AC의 `group`이 동작의 순번).
  * 표에는 수용 기준 문장만 두고, 동작은 명세 머리말의 `behaviors`에 기능 ID별 목록으로 저장한다.
  * `model`은 이 동작에서 읽거나 바꾸는 모델 (`도메인id/개념 이름`).
@@ -16,21 +16,26 @@ export type FeatureStatus = '초안' | '활성' | '폐기'
 export interface Behavior {
   name?: string
   condition?: string
-  actor?: string
   action?: string
   result?: string
   model?: string
 }
 
-export const BEHAVIOR_FIELDS = ['name', 'condition', 'actor', 'action', 'result', 'model'] as const
+export const BEHAVIOR_FIELDS = ['name', 'condition', 'action', 'result', 'model'] as const
 
-export function cleanBehavior(b: Behavior | undefined): Behavior | undefined {
+/**
+ * 빈 칸을 버린다. 예전 명세의 주체(`actor`)는 따로 두지 않고 조건 뒤에 괄호로 붙여 옮긴다.
+ * 누가 하느냐에 따라 결과가 갈리면 조건에 쓰면 된다.
+ */
+export function cleanBehavior(b: (Behavior & { actor?: unknown }) | undefined): Behavior | undefined {
   if (!b) return undefined
   const out: Behavior = {}
   for (const key of BEHAVIOR_FIELDS) {
     const v = typeof b[key] === 'string' ? b[key]!.trim() : ''
     if (v) out[key] = v
   }
+  const actor = typeof b.actor === 'string' ? b.actor.trim() : ''
+  if (actor) out.condition = out.condition ? `${out.condition} (${actor})` : actor
   return Object.keys(out).length ? out : undefined
 }
 

@@ -15,7 +15,6 @@ export interface ModelRefView {
 export interface LinkedBehavior {
   name?: string
   condition?: string
-  actor?: string
   action?: string
   result?: string
   model?: ModelRefView
@@ -205,7 +204,7 @@ export function taskLinkOptions(domains: Domain[], specs: Spec[], designs: Desig
   for (const s of specs) if (s.role === 'rule') for (const f of s.features) { ruleName.set(f.id, f.name); for (const a of f.acs) ruleName.set(a.id, `${f.name} AC${a.num}`) }
   const featureText = (f: Spec['features'][number]) => [
     f.purpose,
-    ...(f.behaviors ?? []).map((b) => [b.name, b.condition, b.actor, b.action, b.result].filter(Boolean).join(', ')),
+    ...(f.behaviors ?? []).map((b) => [b.name, b.condition, b.action, b.result].filter(Boolean).join(', ')),
     ...f.acs.map((a) => `AC${a.num}: ${a.text}`),
     ...(f.uses ?? []).map((u) => ruleName.get(u) ?? '')
   ].filter((x) => x && x.trim()).join('\n')

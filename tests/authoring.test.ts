@@ -40,8 +40,8 @@ describe('작성 흐름', () => {
     const f = s.features[0]
     const ref = `${version.id}/방 버전 스냅샷`
     await saveFeatures(ctx, spec.id, [{ ...f, behaviors: [
-      { condition: '저장된 버전이 있을 때', actor: '방 관리자', action: '선택한 버전을 복원한다', result: '현재 방에 적용된다', model: ref },
-      { condition: '  ', actor: '' },
+      { condition: '저장된 버전이 있을 때', action: '선택한 버전을 복원한다', result: '현재 방에 적용된다', model: ref },
+      { condition: '  ' },
       { action: '복원을 다시 시도한다' }
     ], acs: [
       { id: 'draft-1', num: 0, text: '설정이 **선택한 버전**과 일치한다', group: 0 },
@@ -53,7 +53,7 @@ describe('작성 흐름', () => {
     expect(again.acs.map((a) => [a.id, a.group])).toEqual([['RO-F01-AC1', 0], ['RO-F01-AC2', 0], ['RO-F01-AC3', 1], ['RO-F01-AC4', undefined]])
     // 빈 칸만 있는 동작은 버리고 뒤 동작의 순번을 당긴다
     expect(again.behaviors).toEqual([
-      { condition: '저장된 버전이 있을 때', actor: '방 관리자', action: '선택한 버전을 복원한다', result: '현재 방에 적용된다', model: ref },
+      { condition: '저장된 버전이 있을 때', action: '선택한 버전을 복원한다', result: '현재 방에 적용된다', model: ref },
       { action: '복원을 다시 시도한다' }
     ])
     const { data } = await readMd(spec.file)
@@ -70,6 +70,9 @@ describe('작성 흐름', () => {
     expect(read.behaviors).toEqual([{ action: '복원한다' }])
     expect(read.acs.map((a) => a.group)).toEqual([undefined, 0])
     expect(storedBehaviors(read)).toEqual([{ action: '복원한다', acs: ['RO-F01-AC2'] }])
+    // 예전의 주체 칸은 없앴다. 적힌 값은 조건에 붙여 잃지 않는다
+    const actors = attachBehaviors(f, { 'RO-F01': [{ condition: '저장된 버전이 있을 때', actor: '방 관리자', acs: ['RO-F01-AC1'] }, { actor: 'Orbit', action: '알린다', acs: [] }] })
+    expect(actors.behaviors).toEqual([{ condition: '저장된 버전이 있을 때 (방 관리자)' }, { condition: 'Orbit', action: '알린다' }])
   })
 
   it('수용 기준 목록 Markdown을 한 줄에 하나씩 읽는다', () => {

@@ -374,7 +374,7 @@ function FeaturePage({ specs, spec, feature, domains, tab, taskId, go, refreshKe
               <h3>상세 동작 <span className="small muted">{rows.length}개</span></h3>
               <MarkdownHelp />
             </div>
-            <p className="small muted">사용자나 시스템이 하는 행동 하나가 상세 동작 하나입니다. 동작마다 언제, 누가, 무엇을 하면, 어떤 결과가 생기는지 쓰고, 결과를 확인할 수용 기준을 한 줄에 하나씩 적습니다. 문장 안의 <code>[[모델 이름]]</code>은 모델 페이지로 이어집니다.</p>
+            <p className="small muted">사용자나 시스템이 하는 행동 하나가 상세 동작 하나입니다. 동작마다 어떤 조건에서 무엇을 하면 어떤 결과가 생기는지 쓰고, 결과를 확인할 수용 기준을 한 줄에 하나씩 적습니다. 문장 안의 <code>[[모델 이름]]</code>은 모델 페이지로 이어집니다.</p>
             <ol className="feature-behaviors">
               {rows.map((r, i) => {
                 const expanded = open.includes(i)
@@ -392,7 +392,6 @@ function FeaturePage({ specs, spec, feature, domains, tab, taskId, go, refreshKe
                         {([
                           ['name', '동작 이름', '예: 선택한 설정을 복원한다'],
                           ['condition', '동작 조건', '예: 복원할 버전을 확인하고 복원을 요청한 상태'],
-                          ['actor', '주체', '예: 방 관리자'],
                           ['action', '행동', '예: 선택한 [[방 버전 스냅샷]]의 설정, 프롬프트, 대화 트리거를 현재 방에 적용한다'],
                           ['result', '결과', '예: 방이 선택한 버전의 상태로 돌아가고 복원 기록이 남는다']
                         ] as [keyof Behavior, string, string][]).map(([key, label, ph]) => (
