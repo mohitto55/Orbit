@@ -34,7 +34,8 @@ for (const [kind, markup, resized] of [
 
 test('큰 사진의 높이 제한을 없애고 확대 보기에서 줌·이동·Escape가 본문을 보존한다', async ({ orbit }, testInfo) => {
   const folder = path.join(orbit.ctx.dataRoot, 'tasks/assets')
-  await fs.mkdir(folder, { recursive: true }); await fs.writeFile(path.join(folder, 'large.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="1000"><rect width="2000" height="1000" fill="#277f86"/><text x="700" y="500" font-size="120" fill="white">확대 확인</text></svg>')
+  // 좁은 창에서도 본문 너비에 맞춘 높이가 280px을 넘도록 정사각형 도식을 사용한다.
+  await fs.mkdir(folder, { recursive: true }); await fs.writeFile(path.join(folder, 'large.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="2000" height="2000"><rect width="2000" height="2000" fill="#277f86"/><text x="700" y="1000" font-size="120" fill="white">확대 확인</text></svg>')
   const source = '![큰 도식](assets/large.svg)\n\n사진 뒤', { editor, task } = await openTask(orbit, source)
   const image = editor.getByAltText('큰 도식')
   await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(2000)
