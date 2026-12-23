@@ -588,7 +588,7 @@ export function createApi(deps: ApiDeps) {
       if (!task) throw new Error('할 일을 찾을 수 없습니다')
       if (!isOpenTask(task)) throw new Error('완료하거나 취소한 할 일은 실행할 수 없습니다')
       const port = taskGraphPort((await pl.listPipelines(c)).find((p) => p.id === pipelineId))
-      return (await runGraphs({ pipelineId, selection: { port, sources: [{ kind: 'task', id: taskId }] } }))[0]
+      return (await runGraphs({ pipelineId, allowNew: true, selection: { port, sources: [{ kind: 'task', id: taskId }] } }))[0]
     },
     /** 할 일의 실행 기록. 검수/시작 중 어느 버튼으로 돌렸는지와 마지막 응답을 함께 돌려준다. */
     async taskRuns(taskId: string, limit = 10) {

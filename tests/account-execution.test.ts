@@ -100,6 +100,37 @@ it('새 탭을 금지하고 다른 계정의 탭만 고르면 대기 상태로 �
   expect(f.api.listPipelineRuns().total).toBe(0); expect(f.probe).not.toHaveBeenCalled()
 })
 
+it.each([
+  { role: 'review', kind: 'codex', withTab: false }, { role: 'start', kind: 'codex', withTab: true },
+  { role: 'review', kind: 'claude', withTab: true }, { role: 'start', kind: 'claude', withTab: false }
+] as const)('할 일 $role 버튼은 연결되지 않은 $kind 단계에 선택 계정의 새 탭을 연다', async ({ role, kind, withTab }) => {
+  const { api } = await fixture()
+  const account = await api.saveAgentAccount({ provider: kind, label: '자동화', enabled: true, minimumRemainingPercent: 10, blockWhenUnknown: true })
+  await api.selectAgentAccount(kind, account.id)
+  await api.refreshAgentAccount(account.id)
+  const existing = withTab ? await api.termCreate(kind) : undefined
+  const task = await api.createTask({ title: '복원 구현', type: 'research', horizon: '지금' })
+  const graph = await api.savePipeline({ title: '할 일 자동화', nodes: [
+    { id: 'in', kind: 'function-input', text: '', terminal: 'new', params: [{ id: 'target', name: '대상', type: 'task' }] },
+    { id: 'work', kind, text: '검토', terminal: 'new' },
+    { id: 'out', kind: 'function-output', text: '', terminal: 'new', params: [] }
+  ], edges: [{ from: 'in', to: 'work' }, { from: 'work', to: 'out' }, { from: 'in', to: 'work', pin: 'data', fromPort: 'target' }] })
+  await api.setTaskAutomation(role, graph.id)
+  await expect(api.runPipelineBatch({ pipelineId: graph.id, values: { target: task.id } })).rejects.toThrow('터미널을 선택')
+
+  const run = await api.runTaskAutomation(task.id, role)
+  const { termId } = await vi.waitFor(async () => {
+    const work = (await api.pipelineExecution(run.runId)).state.nodes.work
+    expect(work.status).toBe('running')
+    return work
+  })
+  const { tabs } = await api.termLayout()
+  expect(tabs).toHaveLength(existing ? 2 : 1)
+  if (existing) expect(tabs.map((tab) => tab.id)).toContain(existing.id)
+  expect(tabs.find((tab) => tab.id !== existing?.id)).toMatchObject({ id: termId, kind, accountId: account.id })
+  expect(api.markNodeDone(run.runId, 'work')?.status).toBe('done')
+})
+
 it('계정 조회 도중 프로젝트를 바꾸면 이전 예약을 실행하지 않고 원래 프로젝트에서만 재개한다', async () => {
   const f = await fixture()
   let complete!: (value: AccountObservation) => void
